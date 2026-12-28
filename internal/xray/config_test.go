@@ -1,0 +1,107 @@
+package xray
+
+import (
+	"encoding/json"
+	"testing"
+
+	"chainx/internal/model"
+)
+
+func TestBuildConfig_SixInboundsAndTwoHopChain(t *testing.T) {
+	st := model.State{
+		Settings: model.ServerSettings{
+			ServerHost:        "1.2.3.4",
+			XrayAPIPort:       40999,
+			SNI:               "addons.mozilla.org",
+			RealityPrivateKey: "PRIV",
+			RealityPublicKey:  "PUB",
+			RealityShortID:    "01020304",
+			TLSCertPath:       "/tmp/cert.pem",
+			TLSKeyPath:        "/tmp/key.pem",
+		},
+		Inbounds: []model.Inbound{
+			{ID: "vision", Protocol: "vless", Port: 40001, Listen: "0.0.0.0", Network: "tcp", Security: "reality", Flow: "xtls-rprx-vision", Enabled: true},
+			{ID: "hy2", Protocol: "hysteria", Port: 40002, Listen: "0.0.0.0", Network: "hysteria", Security: "tls", Enabled: true},
+			{ID: "grpc", Protocol: "vless", Port: 40003, Listen: "0.0.0.0", Network: "grpc", Security: "reality", ServiceName: "cx-grpc", Enabled: true},
+			{ID: "ws", Protocol: "vless", Port: 40004, Listen: "127.0.0.1", Network: "ws", Security: "none", Path: "/cx-ws", Enabled: true},
+			{ID: "xhttp-h2", Protocol: "vless", Port: 40005, Listen: "0.0.0.0", Network: "xhttp", Security: "reality", Path: "/cx-xh2", Enabled: true},
+			{ID: "xhttp-h3", Protocol: "vless", Port: 40006, Listen: "0.0.0.0", Network: "xhttp", Security: "tls", Path: "/cx-xh3", Enabled: true},
+		},
+		Exits: []model.ExitNode{
+			{ID: "direct", Protocol: "direct"},
+			{ID: "de", Name: "DE", Protocol: "ss", Address: "10.0.0.1", Port: 41022, Params: map[string]string{"method": "aes-256-gcm", "password": "pw"}},
+			{ID: "nl", Name: "NL", Protocol: "vless", Address: "10.0.0.2", Port: 443, Params: map[string]string{"uuid": "u1", "network": "tcp", "security": "reality", "pbk": "p", "sni": "example.com"}},
+		},
+		Chains: []model.Chain{
+			{ID: "c1", Name: "1hop", Mode: "server", InboundID: "hy2", ExitIDs: []string{"de"}, Enabled: true},
+			{ID: "c2", Name: "2hop", Mode: "server", InboundID: "vision", ExitIDs: []string{"de", "nl"}, Enabled: true},
+		},
+		Users: []model.User{
+			{ID: "u1", Name: "Me", UUID: "11111111-1111-4111-8111-111111111111", HY2Auth: "auth1", ChainIDs: []string{"c1", "c2"}, Enabled: true},
+		},
+		DNS: model.DNSConfig{
+			Enabled:       true,
+			QueryStrategy: "UseIPv4",
+			Servers: []model.DNSServer{
+				{ID: "d1", Protocol: "doh", Address: "https://1.1.1.1/dns-query", Enabled: true},
+				{ID: "d2", Protocol: "dot", Address: "tls://dns.quad9.net:853", Enabled: true},
+				{ID: "d3", Protocol: "udp", Address: "1.1.1.1:53", Enabled: true},
+			},
+		},
+	}
+
+	cfg := BuildConfig(st)
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("marshal config: %v", err)
+	}
+	if len(raw) == 0 {
+		t.Fatal("empty config JSON")
+	}
+
+	dnsCfg, ok := cfg["dns"].(map[string]any)
+	if !ok {
+		t.Fatal("expected dns section in Xray config")
+	}
+	servers := dnsCfg["servers"].([]any)
+	if len(servers) != 3 {
+		t.Fatalf("len(dns.servers) = %d, want 3", len(servers))
+	}
+	if servers[0] != "https+local://1.1.1.1/dns-query" {
+		t.Errorf("servers[0] = %v, want https+local://1.1.1.1/dns-query", servers[0])
+	}
+	if servers[1] != "tls://dns.quad9.net:853" {
+		t.Errorf("servers[1] = %v, want tls://dns.quad9.net:853", servers[1])
+	}
+	if servers[2] != "1.1.1.1" {
+		t.Errorf("servers[2] = %v, want 1.1.1.1", servers[2])
+	}
+
+	api := cfg["api"].(map[string]any)
+	if api["listen"] != "127.0.0.1:40999" {
+		t.Errorf("api.listen = %v, want 127.0.0.1:40999", api["listen"])
+	}
+
+	inbounds := cfg["inbounds"].([]any)
+	// 1 api-in + 6 protocol inbounds = 7
+	if len(inbounds) != 7 {
+		t.Errorf("len(inbounds) = %d, want 7", len(inbounds))
+	}
+
+	// Verify 2-hop derived outbound has dialerProxy
+	outbounds := cfg["outbounds"].([]any)
+	foundDialer := false
+	for _, item := range outbounds {
+		ob := item.(map[string]any)
+		if ob["tag"] == "chain-c2-hop2" {
+			ss := ob["streamSettings"].(map[string]any)
+			sockopt := ss["sockopt"].(map[string]any)
+			if sockopt["dialerProxy"] == "exit-de" {
+				foundDialer = true
+			}
+		}
+	}
+	if !foundDialer {
+		t.Error("expected derived outbound chain-c2-hop2 with sockopt.dialerProxy=exit-de")
+	}
+}

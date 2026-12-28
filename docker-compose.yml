@@ -1,0 +1,17 @@
+services:
+  chainx:
+    build: .
+    container_name: chainx
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      - CHAINX_DATA_DIR=/opt/chainx/data
+      - CHAINX_LISTEN=127.0.0.1
+      - CHAINX_PORT=48080
+      - CHAINX_XRAY_API_PORT=40999
+      - CHAINX_SERVER_HOST=${CHAINX_SERVER_HOST:-127.0.0.1}
+      - CHAINX_ARGO_DOMAIN=${CHAINX_ARGO_DOMAIN:-}
+      - CHAINX_CDN=${CHAINX_CDN:-skk.moe}
+      - CHAINX_ADMIN_PASS=${CHAINX_ADMIN_PASS:-}
+    volumes:
+      - ./data:/opt/chainx/data

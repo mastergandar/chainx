@@ -1,0 +1,582 @@
+package xray
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"chainx/internal/crypto"
+	"chainx/internal/model"
+)
+
+// BuildConfig builds a full Xray-core JSON structure from the current ChainX state.
+// Server-side chains share the 6 base ingress ports via deterministic per-(user,chain) credentials
+// and routing rules matching email "<userId>@<chainId>".
+func BuildConfig(st model.State) map[string]any {
+	exitMap := make(map[string]model.ExitNode, len(st.Exits))
+	for _, ex := range st.Exits {
+		exitMap[ex.ID] = ex
+	}
+
+	apiPort := st.Settings.XrayAPIPort
+	if apiPort <= 0 {
+		apiPort = 40999
+	}
+
+	inbounds := []any{
+		map[string]any{
+			"tag":      "api-in",
+			"listen":   "127.0.0.1",
+			"port":     apiPort,
+			"protocol": "dokodemo-door",
+			"settings": map[string]any{
+				"address": "127.0.0.1",
+			},
+		},
+	}
+
+	for _, ib := range st.Inbounds {
+		if !ib.Enabled {
+			continue
+		}
+		inbounds = append(inbounds, buildInbound(ib, st))
+	}
+
+	outbounds := []any{
+		map[string]any{
+			"tag":      "direct",
+			"protocol": "freedom",
+			"settings": map[string]any{},
+		},
+		map[string]any{
+			"tag":      "block",
+			"protocol": "blackhole",
+			"settings": map[string]any{},
+		},
+	}
+
+	// Register all non-direct exits as reusable outbounds
+	for _, ex := range st.Exits {
+		if ex.Protocol == "direct" {
+			continue
+		}
+		if ob := buildExitOutbound("exit-"+ex.ID, ex, ""); ob != nil {
+			outbounds = append(outbounds, ob)
+		}
+	}
+
+	routingRules := []any{
+		map[string]any{
+			"type":        "field",
+			"inboundTag":  []string{"api-in"},
+			"outboundTag": "api",
+		},
+	}
+
+	// Build routing rules & derived 2-hop outbounds for server-side chains
+	for _, ch := range st.Chains {
+		if !ch.Enabled || ch.Mode != "server" || len(ch.ExitIDs) == 0 {
+			continue
+		}
+		ex1, ok := exitMap[ch.ExitIDs[0]]
+		if !ok {
+			continue
+		}
+
+		targetTag := "direct"
+		if ex1.Protocol != "direct" {
+			targetTag = "exit-" + ex1.ID
+		}
+
+		// Optional 2-hop cascade: exit2 dials through exit1 via streamSettings.sockopt.dialerProxy
+		if len(ch.ExitIDs) >= 2 {
+			if ex2, ok := exitMap[ch.ExitIDs[1]]; ok && ex2.Protocol != "direct" {
+				chainTag := fmt.Sprintf("chain-%s-hop2", ch.ID)
+				dialerTag := targetTag
+				if dialerTag == "direct" {
+					dialerTag = ""
+				}
+				if ob := buildExitOutbound(chainTag, ex2, dialerTag); ob != nil {
+					outbounds = append(outbounds, ob)
+					targetTag = chainTag
+				}
+			}
+		}
+
+		var matchUsers []string
+		for _, u := range st.Users {
+			if !u.Enabled || !userHasChain(u, ch.ID) {
+				continue
+			}
+			matchUsers = append(matchUsers, fmt.Sprintf("%s@%s", u.ID, ch.ID))
+		}
+		if len(matchUsers) > 0 {
+			routingRules = append(routingRules, map[string]any{
+				"type":        "field",
+				"user":        matchUsers,
+				"outboundTag": targetTag,
+			})
+		}
+	}
+
+	cfg := map[string]any{
+		"log": map[string]any{
+			"loglevel": "warning",
+		},
+		"stats": map[string]any{},
+		"api": map[string]any{
+			"tag":      "api",
+			"listen":   fmt.Sprintf("127.0.0.1:%d", apiPort),
+			"services": []string{"HandlerService", "StatsService", "RoutingService"},
+		},
+		"policy": map[string]any{
+			"levels": map[string]any{
+				"0": map[string]any{
+					"statsUserUplink":   true,
+					"statsUserDownlink": true,
+				},
+			},
+			"system": map[string]any{
+				"statsInboundUplink":    true,
+				"statsInboundDownlink":  true,
+				"statsOutboundUplink":   true,
+				"statsOutboundDownlink": true,
+			},
+		},
+		"inbounds":  inbounds,
+		"outbounds": outbounds,
+		"routing": map[string]any{
+			"domainStrategy": "AsIs",
+			"rules":          routingRules,
+		},
+	}
+	if dnsObj := BuildDNSObject(st.DNS, true); dnsObj != nil {
+		cfg["dns"] = dnsObj
+	}
+	return cfg
+}
+
+// BuildDNSObject constructs an Xray-compatible "dns" configuration block.
+// When localMode is true, https/quic/tcp schemes are rewritten to +local so the VPS resolves directly.
+func BuildDNSObject(cfg model.DNSConfig, localMode bool) map[string]any {
+	if !cfg.Enabled || len(cfg.Servers) == 0 {
+		return nil
+	}
+	var servers []any
+	for _, s := range cfg.Servers {
+		if !s.Enabled {
+			continue
+		}
+		addr := formatXrayDNSAddr(s, localMode)
+		if addr == "" {
+			continue
+		}
+		if len(s.Domains) > 0 {
+			servers = append(servers, map[string]any{
+				"address": addr,
+				"domains": s.Domains,
+			})
+		} else {
+			servers = append(servers, addr)
+		}
+	}
+	if len(servers) == 0 {
+		return nil
+	}
+	qs := cfg.QueryStrategy
+	if qs == "" {
+		qs = "UseIPv4"
+	}
+	return map[string]any{
+		"queryStrategy":   qs,
+		"disableCache":    cfg.DisableCache,
+		"disableFallback": cfg.DisableFallback,
+		"servers":         servers,
+	}
+}
+
+func formatXrayDNSAddr(s model.DNSServer, localMode bool) string {
+	addr := strings.TrimSpace(s.Address)
+	if addr == "" {
+		return ""
+	}
+	switch s.Protocol {
+	case "doh":
+		if localMode && strings.HasPrefix(addr, "https://") {
+			return "https+local://" + strings.TrimPrefix(addr, "https://")
+		}
+		return addr
+	case "doq":
+		if localMode && strings.HasPrefix(addr, "quic://") {
+			return "quic+local://" + strings.TrimPrefix(addr, "quic://")
+		}
+		return addr
+	case "tcp":
+		if localMode && strings.HasPrefix(addr, "tcp://") {
+			return "tcp+local://" + strings.TrimPrefix(addr, "tcp://")
+		}
+		return addr
+	case "dot":
+		if strings.HasPrefix(addr, "tls://") {
+			return addr
+		}
+		return "tls://" + addr
+	case "udp":
+		// Strip default :53 for clean Xray bare IP syntax
+		a := strings.TrimPrefix(addr, "udp://")
+		if strings.HasSuffix(a, ":53") {
+			a = strings.TrimSuffix(a, ":53")
+		}
+		return a
+	default:
+		return addr
+	}
+}
+
+func buildInbound(ib model.Inbound, st model.State) map[string]any {
+	clients := make([]any, 0, len(st.Users))
+	for _, u := range st.Users {
+		if !u.Enabled {
+			continue
+		}
+		if ib.Protocol == "hysteria" {
+			clients = append(clients, map[string]any{
+				"auth":  u.HY2Auth,
+				"email": u.ID,
+			})
+			for _, ch := range st.Chains {
+				if ch.Enabled && ch.Mode == "server" && ch.InboundID == ib.ID && userHasChain(u, ch.ID) {
+					clients = append(clients, map[string]any{
+						"auth":  crypto.DeriveAuth(u.HY2Auth, ch.ID),
+						"email": fmt.Sprintf("%s@%s", u.ID, ch.ID),
+					})
+				}
+			}
+		} else {
+			baseClient := map[string]any{
+				"id":    u.UUID,
+				"email": u.ID,
+			}
+			if ib.Flow != "" {
+				baseClient["flow"] = ib.Flow
+			}
+			clients = append(clients, baseClient)
+			for _, ch := range st.Chains {
+				if ch.Enabled && ch.Mode == "server" && ch.InboundID == ib.ID && userHasChain(u, ch.ID) {
+					c := map[string]any{
+						"id":    crypto.DeriveCredential(u.UUID, ch.ID),
+						"email": fmt.Sprintf("%s@%s", u.ID, ch.ID),
+					}
+					if ib.Flow != "" {
+						c["flow"] = ib.Flow
+					}
+					clients = append(clients, c)
+				}
+			}
+		}
+	}
+
+	settings := map[string]any{
+		"clients": clients,
+	}
+	if ib.Protocol == "hysteria" {
+		settings["version"] = 2
+	} else {
+		settings["decryption"] = "none"
+	}
+
+	stream := map[string]any{
+		"network":  ib.Network,
+		"security": ib.Security,
+	}
+
+	sni := ib.SNI
+	if sni == "" {
+		sni = st.Settings.SNI
+	}
+
+	switch ib.Security {
+	case "reality":
+		shortIDs := []string{st.Settings.RealityShortID}
+		stream["realitySettings"] = map[string]any{
+			"show":        false,
+			"dest":        sni + ":443",
+			"xver":        0,
+			"serverNames": []string{sni},
+			"privateKey":  st.Settings.RealityPrivateKey,
+			"shortIds":    shortIDs,
+		}
+	case "tls":
+		alpn := []string{"h2", "http/1.1"}
+		if ib.Protocol == "hysteria" || ib.ID == "xhttp-h3" {
+			alpn = []string{"h3"}
+		}
+		stream["tlsSettings"] = map[string]any{
+			"serverNames": []string{sni},
+			"alpn":        alpn,
+			"certificates": []any{
+				map[string]any{
+					"certificateFile": st.Settings.TLSCertPath,
+					"keyFile":         st.Settings.TLSKeyPath,
+				},
+			},
+		}
+	}
+
+	switch ib.Network {
+	case "ws":
+		stream["wsSettings"] = map[string]any{
+			"path": ib.Path,
+		}
+	case "grpc":
+		stream["grpcSettings"] = map[string]any{
+			"serviceName": ib.ServiceName,
+			"multiMode":   true,
+		}
+	case "xhttp":
+		mode := "packet-up"
+		if ib.ID == "xhttp-h3" {
+			mode = "auto"
+		}
+		stream["xhttpSettings"] = map[string]any{
+			"path": ib.Path,
+			"mode": mode,
+		}
+	}
+
+	listen := ib.Listen
+	if listen == "" {
+		listen = "0.0.0.0"
+	}
+
+	return map[string]any{
+		"tag":            "in-" + ib.ID,
+		"listen":         listen,
+		"port":           ib.Port,
+		"protocol":       ib.Protocol,
+		"settings":       settings,
+		"streamSettings": stream,
+		"sniffing": map[string]any{
+			"enabled":      true,
+			"destOverride": []string{"http", "tls", "quic"},
+		},
+	}
+}
+
+func buildExitOutbound(tag string, ex model.ExitNode, dialerProxy string) map[string]any {
+	var ob map[string]any
+
+	switch ex.Protocol {
+	case "masque":
+		// Built-in Cloudflare WARP MASQUE outbound template (compatible with Xray >= 26.10.21)
+		ob = map[string]any{
+			"tag":      tag,
+			"protocol": "freedom",
+			"settings": map[string]any{
+				"domainStrategy": "UseIPv4",
+			},
+		}
+	case "vless":
+		user := map[string]any{
+			"id":         ex.Params["uuid"],
+			"encryption": defaultVal(ex.Params["encryption"], "none"),
+		}
+		if f := ex.Params["flow"]; f != "" {
+			user["flow"] = f
+		}
+		stream := map[string]any{
+			"network":  defaultVal(ex.Params["network"], "tcp"),
+			"security": defaultVal(ex.Params["security"], "none"),
+		}
+		if ex.Params["security"] == "reality" {
+			stream["realitySettings"] = map[string]any{
+				"serverName":  ex.Params["sni"],
+				"fingerprint": defaultVal(ex.Params["fp"], "chrome"),
+				"publicKey":   ex.Params["pbk"],
+				"shortId":     ex.Params["sid"],
+			}
+		} else if ex.Params["security"] == "tls" {
+			stream["tlsSettings"] = map[string]any{
+				"serverName":  ex.Params["sni"],
+				"fingerprint": defaultVal(ex.Params["fp"], "chrome"),
+			}
+		}
+		if ex.Params["network"] == "ws" {
+			ws := map[string]any{"path": ex.Params["path"]}
+			if h := ex.Params["host"]; h != "" {
+				ws["headers"] = map[string]any{"Host": h}
+			}
+			stream["wsSettings"] = ws
+		} else if ex.Params["network"] == "grpc" {
+			stream["grpcSettings"] = map[string]any{"serviceName": ex.Params["serviceName"]}
+		} else if ex.Params["network"] == "xhttp" {
+			stream["xhttpSettings"] = map[string]any{"path": ex.Params["path"]}
+		}
+		ob = map[string]any{
+			"tag":      tag,
+			"protocol": "vless",
+			"settings": map[string]any{
+				"vnext": []any{
+					map[string]any{
+						"address": ex.Address,
+						"port":    ex.Port,
+						"users":   []any{user},
+					},
+				},
+			},
+			"streamSettings": stream,
+		}
+	case "ss":
+		ob = map[string]any{
+			"tag":      tag,
+			"protocol": "shadowsocks",
+			"settings": map[string]any{
+				"servers": []any{
+					map[string]any{
+						"address":  ex.Address,
+						"port":     ex.Port,
+						"method":   defaultVal(ex.Params["method"], "aes-256-gcm"),
+						"password": ex.Params["password"],
+					},
+				},
+			},
+			"streamSettings": map[string]any{
+				"network": "tcp,udp",
+			},
+		}
+	case "hy2":
+		tlsCfg := map[string]any{
+			"serverName": defaultVal(ex.Params["sni"], ex.Address),
+			"alpn":       []string{"h3"},
+		}
+		if ex.Params["insecure"] == "1" || ex.Params["insecure"] == "true" {
+			tlsCfg["allowInsecure"] = true
+		}
+		ob = map[string]any{
+			"tag":      tag,
+			"protocol": "hysteria",
+			"settings": map[string]any{
+				"version": 2,
+				"address": ex.Address,
+				"port":    ex.Port,
+			},
+			"streamSettings": map[string]any{
+				"network":     "hysteria",
+				"security":    "tls",
+				"tlsSettings": tlsCfg,
+				"hysteriaSettings": map[string]any{
+					"version": 2,
+					"auth":    ex.Params["auth"],
+				},
+			},
+		}
+	case "trojan":
+		stream := map[string]any{
+			"network":  defaultVal(ex.Params["network"], "tcp"),
+			"security": "tls",
+			"tlsSettings": map[string]any{
+				"serverName":  defaultVal(ex.Params["sni"], ex.Address),
+				"fingerprint": defaultVal(ex.Params["fp"], "chrome"),
+			},
+		}
+		ob = map[string]any{
+			"tag":      tag,
+			"protocol": "trojan",
+			"settings": map[string]any{
+				"servers": []any{
+					map[string]any{
+						"address":  ex.Address,
+						"port":     ex.Port,
+						"password": ex.Params["password"],
+					},
+				},
+			},
+			"streamSettings": stream,
+		}
+	case "socks5":
+		server := map[string]any{
+			"address": ex.Address,
+			"port":    ex.Port,
+		}
+		if u := ex.Params["user"]; u != "" {
+			server["users"] = []any{
+				map[string]any{
+					"user": u,
+					"pass": ex.Params["password"],
+				},
+			}
+		}
+		ob = map[string]any{
+			"tag":      tag,
+			"protocol": "socks",
+			"settings": map[string]any{
+				"servers": []any{server},
+			},
+		}
+	case "wireguard":
+		mtu := 1280
+		if m, err := strconv.Atoi(ex.Params["mtu"]); err == nil && m > 0 {
+			mtu = m
+		}
+		addrs := []string{"10.0.0.2/32"}
+		if la := ex.Params["localAddress"]; la != "" {
+			parts := strings.Split(la, ",")
+			addrs = addrs[:0]
+			for _, p := range parts {
+				if t := strings.TrimSpace(p); t != "" {
+					addrs = append(addrs, t)
+				}
+			}
+		}
+		peer := map[string]any{
+			"publicKey": ex.Params["publicKey"],
+			"endpoint":  fmt.Sprintf("%s:%d", ex.Address, ex.Port),
+		}
+		if psk := ex.Params["preSharedKey"]; psk != "" {
+			peer["preSharedKey"] = psk
+		}
+		ob = map[string]any{
+			"tag":      tag,
+			"protocol": "wireguard",
+			"settings": map[string]any{
+				"secretKey": ex.Params["secretKey"],
+				"address":   addrs,
+				"mtu":       mtu,
+				"peers":     []any{peer},
+			},
+		}
+	default:
+		return nil
+	}
+
+	if dialerProxy != "" {
+		ss, ok := ob["streamSettings"].(map[string]any)
+		if !ok || ss == nil {
+			ss = map[string]any{}
+			ob["streamSettings"] = ss
+		}
+		sockopt, ok := ss["sockopt"].(map[string]any)
+		if !ok || sockopt == nil {
+			sockopt = map[string]any{}
+			ss["sockopt"] = sockopt
+		}
+		sockopt["dialerProxy"] = dialerProxy
+	}
+	return ob
+}
+
+func userHasChain(u model.User, chainID string) bool {
+	for _, cid := range u.ChainIDs {
+		if cid == chainID {
+			return true
+		}
+	}
+	return false
+}
+
+func defaultVal(v, fallback string) string {
+	if v == "" {
+		return fallback
+	}
+	return v
+}

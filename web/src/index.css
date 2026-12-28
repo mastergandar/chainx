@@ -1,0 +1,94 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #0b0d12;
+  --sidebar: #0f1219;
+  --card: #131720;
+  --card-subtle: #191f2b;
+  --border: #252c3b;
+  --fg: #eef1f6;
+  --muted: #8b95a7;
+  --primary: #8b8cf7;
+  --primary-fg: #0b0d12;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --err: #f87171;
+}
+
+html.light {
+  --bg: #f4f6fa;
+  --sidebar: #ffffff;
+  --card: #ffffff;
+  --card-subtle: #eef1f6;
+  --border: #d8dee9;
+  --fg: #141821;
+  --muted: #5a6578;
+  --primary: #5b5de6;
+  --primary-fg: #ffffff;
+  --ok: #059669;
+  --warn: #d97706;
+  --err: #dc2626;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 13px;
+}
+
+@keyframes flowDash {
+  from { stroke-dashoffset: 24; }
+  to { stroke-dashoffset: 0; }
+}
+
+.pipe-animated {
+  stroke-dasharray: 8 4;
+  animation: flowDash 0.9s linear infinite;
+}
+
+.pipe-dashed-slow {
+  stroke-dasharray: 5 5;
+  animation: flowDash 1.5s linear infinite;
+}
+
+.node-selected {
+  background: color-mix(in srgb, var(--primary) 20%, var(--card));
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 45%, transparent);
+}
+
+.badge-ok {
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 38%, transparent);
+}
+
+.badge-warn {
+  background: color-mix(in srgb, var(--warn) 15%, transparent);
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 38%, transparent);
+}
+
+.badge-err {
+  background: color-mix(in srgb, var(--err) 15%, transparent);
+  color: var(--err);
+  border-color: color-mix(in srgb, var(--err) 38%, transparent);
+}
+
+.badge-primary {
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 40%, transparent);
+}
+
+.badge-neutral {
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+  color: var(--muted);
+  border-color: var(--border);
+}

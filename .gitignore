@@ -1,0 +1,14 @@
+# Dependencies & build artifacts
+web/node_modules/
+/dist/
+data/
+*.tmp
+*.tsbuildinfo
+chainx.json
+.env
+.env.*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
