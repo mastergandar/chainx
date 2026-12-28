@@ -79,6 +79,7 @@ export interface ServerSettings {
   realityShortId: string;
   tlsCertSha256: string;
   fingerprint: string;
+  includeLocalInbounds: boolean;
   dataDir: string;
   xrayBin: string;
 }

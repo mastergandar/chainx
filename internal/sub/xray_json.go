@@ -39,14 +39,21 @@ func RenderXrayOutbounds(st model.State, u model.User) (string, error) {
 
 	var outbounds []any
 
-	// Base direct ingress nodes
-	for _, ib := range st.Inbounds {
-		if !ib.Enabled {
-			continue
+	if shouldExportLocalInbounds(st) {
+		for _, ib := range st.Inbounds {
+			if !ib.Enabled {
+				continue
+			}
+			outbounds = append(outbounds, buildXrayClientOutbound(
+				"cx-"+ib.ID, st, ib, u.UUID, u.HY2Auth, "",
+			))
 		}
-		outbounds = append(outbounds, buildXrayClientOutbound(
-			"cx-"+ib.ID, st, ib, u.UUID, u.HY2Auth, "",
-		))
+	} else {
+		for _, ex := range externalExits(st) {
+			if ob := xray.BuildExitOutbound("direct-"+ex.ID, ex, ""); ob != nil {
+				outbounds = append(outbounds, ob)
+			}
+		}
 	}
 
 	// User chains

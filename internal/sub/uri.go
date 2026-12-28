@@ -22,11 +22,19 @@ func RenderURIList(st model.State, u model.User) string {
 	}
 
 	var lines []string
-	for _, ib := range st.Inbounds {
-		if !ib.Enabled {
-			continue
+	if shouldExportLocalInbounds(st) {
+		for _, ib := range st.Inbounds {
+			if !ib.Enabled {
+				continue
+			}
+			lines = append(lines, formatShareURI(st, ib, ib.Name, u.UUID, u.HY2Auth))
 		}
-		lines = append(lines, formatShareURI(st, ib, ib.Name, u.UUID, u.HY2Auth))
+	} else {
+		for _, ex := range externalExits(st) {
+			if strings.TrimSpace(ex.RawURI) != "" {
+				lines = append(lines, strings.TrimSpace(ex.RawURI))
+			}
+		}
 	}
 
 	for _, ch := range st.Chains {

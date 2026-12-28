@@ -1387,6 +1387,7 @@ function ArgoXTab({
   const [argoDomain, setArgoDomain] = useState(state.settings.argoDomain);
   const [preferredCdn, setPreferredCdn] = useState(state.settings.preferredCdn);
   const [sni, setSni] = useState(state.settings.sni);
+  const [includeLocal, setIncludeLocal] = useState(Boolean(state.settings.includeLocalInbounds));
 
   return (
     <div className="space-y-5">
@@ -1410,10 +1411,24 @@ function ArgoXTab({
             <input value={sni} onChange={(e) => setSni(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg)] border border-[var(--border)] font-mono" />
           </label>
         </div>
+        <label className="flex items-start gap-2.5 text-xs p-2.5 rounded-lg bg-[var(--bg)] border border-[var(--border)] cursor-pointer">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={includeLocal}
+            onChange={(e) => setIncludeLocal(e.target.checked)}
+          />
+          <span>
+            <span className="font-medium block">Включать локальные входы Entry-VPS в подписку (без цепочки)</span>
+            <span className="text-[var(--muted)]">
+              Если выключено и добавлены внешние Exit-ноды, в <code>Auto-Best</code> / <code>Fallback</code> / <code>Manual</code> попадут прямые Exit-ноды + цепочки (без локального выхода через Entry).
+            </span>
+          </span>
+        </label>
         <div className="flex justify-end">
           <button
             onClick={async () => {
-              const s = await api.updateSettings({ serverHost, argoDomain, preferredCdn, sni });
+              const s = await api.updateSettings({ serverHost, argoDomain, preferredCdn, sni, includeLocalInbounds: includeLocal });
               setState(s);
               notify('Настройки сохранены');
             }}

@@ -55,7 +55,7 @@ func BuildConfig(st model.State) map[string]any {
 		if ex.Protocol == "direct" {
 			continue
 		}
-		if ob := buildExitOutbound("exit-"+ex.ID, ex, ""); ob != nil {
+		if ob := BuildExitOutbound("exit-"+ex.ID, ex, ""); ob != nil {
 			outbounds = append(outbounds, ob)
 		}
 	}
@@ -91,7 +91,7 @@ func BuildConfig(st model.State) map[string]any {
 				if dialerTag == "direct" {
 					dialerTag = ""
 				}
-				if ob := buildExitOutbound(chainTag, ex2, dialerTag); ob != nil {
+				if ob := BuildExitOutbound(chainTag, ex2, dialerTag); ob != nil {
 					outbounds = append(outbounds, ob)
 					targetTag = chainTag
 				}
@@ -292,15 +292,20 @@ func buildInbound(ib model.Inbound, st model.State) map[string]any {
 
 	switch ib.Security {
 	case "reality":
-		shortIDs := []string{st.Settings.RealityShortID}
-		stream["realitySettings"] = map[string]any{
+		shortIDs := []string{st.Settings.RealityShortID, ""}
+		rs := map[string]any{
 			"show":        false,
 			"dest":        sni + ":443",
 			"xver":        0,
 			"serverNames": []string{sni},
 			"privateKey":  st.Settings.RealityPrivateKey,
+			"publicKey":   st.Settings.RealityPublicKey,
 			"shortIds":    shortIDs,
 		}
+		if ib.ID == "xhttp-h2" {
+			rs["alpn"] = []string{"h2"}
+		}
+		stream["realitySettings"] = rs
 	case "tls":
 		alpn := []string{"h2", "http/1.1"}
 		if ib.Protocol == "hysteria" || ib.ID == "xhttp-h3" {
@@ -329,9 +334,9 @@ func buildInbound(ib model.Inbound, st model.State) map[string]any {
 			"multiMode":   true,
 		}
 	case "xhttp":
-		mode := "packet-up"
+		mode := "auto"
 		if ib.ID == "xhttp-h3" {
-			mode = "auto"
+			mode = "stream-up"
 		}
 		stream["xhttpSettings"] = map[string]any{
 			"path": ib.Path,
@@ -358,7 +363,8 @@ func buildInbound(ib model.Inbound, st model.State) map[string]any {
 	}
 }
 
-func buildExitOutbound(tag string, ex model.ExitNode, dialerProxy string) map[string]any {
+// BuildExitOutbound builds a flat Xray 26.12+ outbound object for an ExitNode.
+func BuildExitOutbound(tag string, ex model.ExitNode, dialerProxy string) map[string]any {
 	var ob map[string]any
 
 	switch ex.Protocol {
@@ -418,9 +424,16 @@ func buildExitOutbound(tag string, ex model.ExitNode, dialerProxy string) map[st
 			}
 			stream["wsSettings"] = ws
 		} else if ex.Params["network"] == "grpc" {
-			stream["grpcSettings"] = map[string]any{"serviceName": ex.Params["serviceName"]}
+			stream["grpcSettings"] = map[string]any{
+				"serviceName": ex.Params["serviceName"],
+				"multiMode":   true,
+			}
 		} else if ex.Params["network"] == "xhttp" {
-			stream["xhttpSettings"] = map[string]any{"path": ex.Params["path"]}
+			mode := defaultVal(ex.Params["mode"], "auto")
+			stream["xhttpSettings"] = map[string]any{
+				"path": ex.Params["path"],
+				"mode": mode,
+			}
 		}
 		ob = map[string]any{
 			"tag":            tag,

@@ -106,9 +106,10 @@ type ServerSettings struct {
 	TLSCertPath       string `json:"tlsCertPath"`
 	TLSKeyPath        string `json:"tlsKeyPath"`
 	TLSCertSHA256     string `json:"tlsCertSha256"`
-	Fingerprint       string `json:"fingerprint"`
-	DataDir           string `json:"dataDir"`
-	XrayBin           string `json:"xrayBin"`
+	Fingerprint          string `json:"fingerprint"`
+	IncludeLocalInbounds bool   `json:"includeLocalInbounds"`
+	DataDir              string `json:"dataDir"`
+	XrayBin              string `json:"xrayBin"`
 }
 
 // DNSServer represents a plain or encrypted DNS resolver entry.

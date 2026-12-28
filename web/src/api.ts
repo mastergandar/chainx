@@ -74,7 +74,7 @@ export const api = {
     request<APIState>(`/api/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteUser: (id: string) =>
     request<APIState>(`/api/users/${id}`, { method: 'DELETE' }),
-  updateSettings: (body: Partial<{ serverHost: string; argoDomain: string; preferredCdn: string; sni: string; fingerprint: string }>) =>
+  updateSettings: (body: Partial<{ serverHost: string; argoDomain: string; preferredCdn: string; sni: string; fingerprint: string; includeLocalInbounds: boolean }>) =>
     request<APIState>('/api/settings', { method: 'PATCH', body: JSON.stringify(body) }),
   reloadXray: () =>
     request<APIState>('/api/xray/reload', { method: 'POST' }),

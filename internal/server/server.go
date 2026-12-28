@@ -657,11 +657,12 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 // ---- SETTINGS & XRAY RELOAD ----
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ServerHost   *string `json:"serverHost"`
-		ArgoDomain   *string `json:"argoDomain"`
-		PreferredCDN *string `json:"preferredCdn"`
-		SNI          *string `json:"sni"`
-		Fingerprint  *string `json:"fingerprint"`
+		ServerHost           *string `json:"serverHost"`
+		ArgoDomain           *string `json:"argoDomain"`
+		PreferredCDN         *string `json:"preferredCdn"`
+		SNI                  *string `json:"sni"`
+		Fingerprint          *string `json:"fingerprint"`
+		IncludeLocalInbounds *bool   `json:"includeLocalInbounds"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON")
@@ -682,6 +683,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.Fingerprint != nil && strings.TrimSpace(*req.Fingerprint) != "" {
 			st.Settings.Fingerprint = strings.TrimSpace(*req.Fingerprint)
+		}
+		if req.IncludeLocalInbounds != nil {
+			st.Settings.IncludeLocalInbounds = *req.IncludeLocalInbounds
 		}
 		return nil
 	})

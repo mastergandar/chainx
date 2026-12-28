@@ -78,11 +78,15 @@ uninstall_chainx() {
     done
   fi
 
-  # Remove only iptables NAT rules tagged with comment "ChainX"
+  # Remove only iptables rules tagged with comment "ChainX"
   if command -v iptables >/dev/null 2>&1; then
     iptables -t nat -S PREROUTING 2>/dev/null | grep -F 'comment "ChainX"' | sed 's/^-A /-D /' | while IFS= read -r rule; do
       # shellcheck disable=SC2086
       iptables -t nat $rule >/dev/null 2>&1 || true
+    done
+    iptables -S INPUT 2>/dev/null | grep -F 'comment "ChainX"' | sed 's/^-A /-D /' | while IFS= read -r rule; do
+      # shellcheck disable=SC2086
+      iptables $rule >/dev/null 2>&1 || true
     done
   fi
   rm -rf "$INSTALL_DIR"
@@ -211,6 +215,32 @@ setup_hy2_hopping() {
   fi
 }
 
+setup_firewall_ports() {
+  end_port=$((BASE_PORT + 5))
+  hy2_port=$((BASE_PORT + 1))
+  h3_port=$((BASE_PORT + 5))
+  if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+    ufw allow "${BASE_PORT}:${end_port}/tcp" comment 'ChainX' >/dev/null 2>&1 || true
+    ufw allow "${hy2_port}/udp" comment 'ChainX' >/dev/null 2>&1 || true
+    ufw allow "${h3_port}/udp" comment 'ChainX' >/dev/null 2>&1 || true
+    [ -n "$HOP_RANGE" ] && ufw allow "${HOP_RANGE}/udp" comment 'ChainX' >/dev/null 2>&1 || true
+  fi
+  if command -v iptables >/dev/null 2>&1; then
+    add_input_allow() {
+      proto="$1"
+      dport="$2"
+      if ! iptables -C INPUT -p "$proto" --dport "$dport" -m comment --comment "ChainX" -j ACCEPT >/dev/null 2>&1; then
+        # Insert at top of INPUT so rules apply before any final REJECT/DROP (matches ArgoX v2.1.8 fix)
+        iptables -I INPUT 1 -p "$proto" --dport "$dport" -m comment --comment "ChainX" -j ACCEPT >/dev/null 2>&1 || true
+      fi
+    }
+    add_input_allow tcp "${BASE_PORT}:${end_port}"
+    add_input_allow udp "$hy2_port"
+    add_input_allow udp "$h3_port"
+    [ -n "$HOP_RANGE" ] && add_input_allow udp "$HOP_RANGE"
+  fi
+}
+
 detect_public_ip() {
   ip=""
   if command -v curl >/dev/null 2>&1; then
@@ -314,6 +344,8 @@ update_chainx() {
     fi
   fi
   chmod +x "$tmp_bin"
+  setup_hy2_hopping
+  setup_firewall_ports
   if [ "$INIT_SYS" = "systemd" ]; then
     systemctl stop chainx-panel >/dev/null 2>&1 || true
     mv "$tmp_bin" "$CHAINX_BIN"
@@ -385,6 +417,7 @@ install_xray
 install_chainx_bin
 install_cloudflared
 setup_hy2_hopping
+setup_firewall_ports
 
 if [ "$INIT_SYS" = "systemd" ]; then
   write_systemd_units

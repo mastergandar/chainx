@@ -58,19 +58,37 @@ func testState() (model.State, model.User) {
 	return st, u
 }
 
-func TestRenderMihomoFull(t *testing.T) {
+func TestRenderMihomoFull_WithExternalExits(t *testing.T) {
 	st, u := testState()
 	out := RenderMihomoFull(st, u)
 	for _, must := range []string{
 		"dns:", "enhanced-mode: fake-ip", "default-nameserver:", "nameserver-policy:",
-		"proxies:", "Auto-Best", "dialer-proxy:", "hysteria2", "Gaming DE [DE]", "skk.moe",
+		"proxies:", "Auto-Best", "dialer-proxy:", "hysteria2", "Gaming DE [DE]",
+		"Direct · DE-SS22 [DE]",
 		"support-x25519mlkem768: true",
 		"1F:C0:0B:46:AC:8C:7D:BF:34:A6:13:A3:0D:CF:D4:14:21:3A:DE:58:B6:1F:B9:E7:B0:9B:FF:19:14:A2:C4:63",
 		"hop-interval: 30",
-		"max-early-data: 2560",
 	} {
 		if !strings.Contains(out, must) {
 			t.Errorf("Mihomo YAML missing %q", must)
+		}
+	}
+	// Local non-chain inbound names must NOT appear when external exits exist and IncludeLocalInbounds=false
+	for _, forbidden := range []string{`name: "VLESS Reality Vision"`, `name: "HY2"`, `name: "VLESS WS"`} {
+		if strings.Contains(out, forbidden) {
+			t.Errorf("expected local inbound %q to be excluded when external exits exist", forbidden)
+		}
+	}
+}
+
+func TestRenderMihomoFull_SingleVPSLocalInbounds(t *testing.T) {
+	st, u := testState()
+	st.Exits = []model.ExitNode{{ID: "direct", Protocol: "direct", Builtin: true}}
+	st.Chains = nil
+	out := RenderMihomoFull(st, u)
+	for _, must := range []string{`name: "VLESS Reality Vision"`, `name: "HY2"`, `name: "VLESS WS"`, "skk.moe", "max-early-data: 2560"} {
+		if !strings.Contains(out, must) {
+			t.Errorf("expected %q on single VPS without external exits", must)
 		}
 	}
 }
@@ -137,13 +155,14 @@ func TestRenderXrayOutbounds(t *testing.T) {
 
 func TestRenderURIBase64(t *testing.T) {
 	st, u := testState()
+	st.Exits[0].RawURI = "ss://YWVzLTI1Ni1nY206cHc=@10.0.0.1:41022#DE-SS22"
 	b64 := RenderURIBase64(st, u)
 	dec, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil {
 		t.Fatalf("decode base64: %v", err)
 	}
 	text := string(dec)
-	if !strings.Contains(text, "vless://") || !strings.Contains(text, "hysteria2://") {
+	if !strings.Contains(text, "ss://") || !strings.Contains(text, "hysteria2://") {
 		t.Errorf("unexpected URI list: %s", text)
 	}
 }

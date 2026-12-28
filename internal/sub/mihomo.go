@@ -9,7 +9,66 @@ import (
 	"chainx/internal/model"
 )
 
+func externalExits(st model.State) []model.ExitNode {
+	var out []model.ExitNode
+	for _, ex := range st.Exits {
+		if ex.Builtin || ex.Protocol == "direct" || ex.Protocol == "masque" {
+			continue
+		}
+		out = append(out, ex)
+	}
+	return out
+}
+
+func shouldExportLocalInbounds(st model.State) bool {
+	return st.Settings.IncludeLocalInbounds || len(externalExits(st)) == 0
+}
+
+func exitDisplayName(ex model.ExitNode) string {
+	if ex.Region != "" && ex.Region != "EXT" {
+		return fmt.Sprintf("Direct · %s [%s]", ex.Name, ex.Region)
+	}
+	return "Direct · " + ex.Name
+}
+
+// collectNodeNames returns (allNames, chainNames) matching RenderMihomoProvider order.
+func collectNodeNames(st model.State, u model.User) ([]string, []string) {
+	var allNames []string
+	var chainNames []string
+	if shouldExportLocalInbounds(st) {
+		for _, ib := range st.Inbounds {
+			if ib.Enabled {
+				allNames = append(allNames, ib.Name)
+			}
+		}
+	} else {
+		for _, ex := range externalExits(st) {
+			allNames = append(allNames, exitDisplayName(ex))
+		}
+	}
+	exitMap := make(map[string]model.ExitNode, len(st.Exits))
+	for _, ex := range st.Exits {
+		exitMap[ex.ID] = ex
+	}
+	for _, ch := range st.Chains {
+		if !ch.Enabled || !hasChain(u, ch.ID) {
+			continue
+		}
+		label := ch.Name
+		if ch.Mode == "server" && len(ch.ExitIDs) > 0 {
+			if ex, ok := exitMap[ch.ExitIDs[0]]; ok && ex.Region != "" {
+				label = fmt.Sprintf("%s [%s]", ch.Name, ex.Region)
+			}
+		}
+		chainNames = append(chainNames, label)
+		allNames = append(allNames, label)
+	}
+	return allNames, chainNames
+}
+
 // RenderMihomoProvider generates a Mihomo/Clash.Meta proxy-provider YAML for the given user.
+// When external Exit nodes exist (and IncludeLocalInbounds is false), direct Exit nodes are exported
+// instead of local Entry-VPS inbounds so traffic without a chain never accidentally exits via Entry.
 func RenderMihomoProvider(st model.State, u model.User) string {
 	var b strings.Builder
 	b.WriteString("# ChainX proxy-provider (Mihomo / XKeen-Mihomo)\n")
@@ -24,12 +83,20 @@ func RenderMihomoProvider(st model.State, u model.User) string {
 		inboundMap[ib.ID] = ib
 	}
 
-	// Base direct ingress proxies (6 protocols)
-	for _, ib := range st.Inbounds {
-		if !ib.Enabled {
-			continue
+	emittedExitNames := make(map[string]string) // exitID -> YAML proxy name
+	if shouldExportLocalInbounds(st) {
+		for _, ib := range st.Inbounds {
+			if !ib.Enabled {
+				continue
+			}
+			writeMihomoProxy(&b, st, ib, ib.Name, u.UUID, u.HY2Auth, "")
 		}
-		writeMihomoProxy(&b, st, ib, ib.Name, u.UUID, u.HY2Auth, "")
+	} else {
+		for _, ex := range externalExits(st) {
+			name := exitDisplayName(ex)
+			writeMihomoExit(&b, ex, name, "")
+			emittedExitNames[ex.ID] = name
+		}
 	}
 
 	// Chain entries assigned to this user
@@ -47,9 +114,12 @@ func RenderMihomoProvider(st model.State, u model.User) string {
 			if !ok {
 				continue
 			}
-			// Emit the exit node itself so dialer-proxy can reference it
-			exitName := "Exit: " + ex.Name
-			writeMihomoExit(&b, ex, exitName, "")
+			exitName, already := emittedExitNames[ex.ID]
+			if !already {
+				exitName = "Exit: " + ex.Name
+				writeMihomoExit(&b, ex, exitName, "")
+				emittedExitNames[ex.ID] = exitName
+			}
 			dialer := exitName
 			if len(ch.ExitIDs) >= 2 {
 				if ex2, ok := exitMap[ch.ExitIDs[1]]; ok {
@@ -81,30 +151,7 @@ func RenderMihomoFull(st model.State, u model.User) string {
 	writeMihomoDNS(&b, st.DNS)
 	b.WriteString(RenderMihomoProvider(st, u))
 
-	var allNames []string
-	var chainNames []string
-	for _, ib := range st.Inbounds {
-		if ib.Enabled {
-			allNames = append(allNames, ib.Name)
-		}
-	}
-	exitMap := make(map[string]model.ExitNode, len(st.Exits))
-	for _, ex := range st.Exits {
-		exitMap[ex.ID] = ex
-	}
-	for _, ch := range st.Chains {
-		if !ch.Enabled || !hasChain(u, ch.ID) {
-			continue
-		}
-		label := ch.Name
-		if ch.Mode == "server" && len(ch.ExitIDs) > 0 {
-			if ex, ok := exitMap[ch.ExitIDs[0]]; ok && ex.Region != "" {
-				label = fmt.Sprintf("%s [%s]", ch.Name, ex.Region)
-			}
-		}
-		chainNames = append(chainNames, label)
-		allNames = append(allNames, label)
-	}
+	allNames, chainNames := collectNodeNames(st, u)
 
 	b.WriteString("\nproxy-groups:\n")
 	b.WriteString("  - name: \"🚀 Auto-Best\"\n")
@@ -178,30 +225,7 @@ func RenderXKeenMihomo(st model.State, u model.User) string {
 	writeMihomoDNS(&b, st.DNS)
 	b.WriteString(RenderMihomoProvider(st, u))
 
-	var allNames []string
-	var chainNames []string
-	for _, ib := range st.Inbounds {
-		if ib.Enabled {
-			allNames = append(allNames, ib.Name)
-		}
-	}
-	exitMap := make(map[string]model.ExitNode, len(st.Exits))
-	for _, ex := range st.Exits {
-		exitMap[ex.ID] = ex
-	}
-	for _, ch := range st.Chains {
-		if !ch.Enabled || !hasChain(u, ch.ID) {
-			continue
-		}
-		label := ch.Name
-		if ch.Mode == "server" && len(ch.ExitIDs) > 0 {
-			if ex, ok := exitMap[ch.ExitIDs[0]]; ok && ex.Region != "" {
-				label = fmt.Sprintf("%s [%s]", ch.Name, ex.Region)
-			}
-		}
-		chainNames = append(chainNames, label)
-		allNames = append(allNames, label)
-	}
+	allNames, chainNames := collectNodeNames(st, u)
 
 	b.WriteString("\nproxy-groups:\n")
 	b.WriteString("  - name: '🚀Auto-Best'\n")
@@ -541,7 +565,7 @@ func writeMihomoProxy(b *strings.Builder, st model.State, ib model.Inbound, name
 		}
 		b.WriteString("    up: \"200 Mbps\"\n")
 		b.WriteString("    down: \"1000 Mbps\"\n")
-		fmt.Fprintf(b, "    password: %s\n", hy2Auth)
+		fmt.Fprintf(b, "    password: %q\n", hy2Auth)
 		fmt.Fprintf(b, "    sni: %s\n", sni)
 		if st.Settings.TLSCertSHA256 != "" {
 			b.WriteString("    skip-cert-verify: false\n")
@@ -571,8 +595,11 @@ func writeMihomoProxy(b *strings.Builder, st model.State, ib model.Inbound, name
 		if ib.Security == "reality" {
 			b.WriteString("    reality-opts:\n")
 			fmt.Fprintf(b, "      public-key: %s\n", st.Settings.RealityPublicKey)
-			fmt.Fprintf(b, "      short-id: %s\n", st.Settings.RealityShortID)
+			fmt.Fprintf(b, "      short-id: %q\n", st.Settings.RealityShortID)
 			b.WriteString("      support-x25519mlkem768: true\n")
+		}
+		if ib.ID == "xhttp-h2" {
+			b.WriteString("    alpn: [h2]\n")
 		}
 		if ib.ID == "xhttp-h3" {
 			if st.Settings.TLSCertSHA256 != "" {
@@ -629,26 +656,78 @@ func writeMihomoExit(b *strings.Builder, ex model.ExitNode, name, dialerProxy st
 		b.WriteString("    type: hysteria2\n")
 		fmt.Fprintf(b, "    server: %s\n", ex.Address)
 		fmt.Fprintf(b, "    port: %d\n", ex.Port)
+		if mp := strings.TrimSpace(ex.Params["mport"]); mp != "" {
+			fmt.Fprintf(b, "    ports: %s\n", strings.ReplaceAll(mp, ":", "-"))
+			b.WriteString("    hop-interval: 30\n")
+		}
+		b.WriteString("    up: \"200 Mbps\"\n")
+		b.WriteString("    down: \"1000 Mbps\"\n")
 		fmt.Fprintf(b, "    password: %q\n", ex.Params["auth"])
 		fmt.Fprintf(b, "    sni: %s\n", defaultS(ex.Params["sni"], ex.Address))
+		if pin := ex.Params["pinSHA256"]; pin != "" {
+			b.WriteString("    skip-cert-verify: false\n")
+			fmt.Fprintf(b, "    fingerprint: %s\n", formatColonFingerprint(pin))
+		} else {
+			b.WriteString("    skip-cert-verify: true\n")
+		}
 		b.WriteString("    udp: true\n")
 	case "vless":
+		netType := defaultS(strings.ToLower(ex.Params["network"]), "tcp")
+		sec := strings.ToLower(ex.Params["security"])
+		fp := defaultS(ex.Params["fp"], "chrome")
+		sni := defaultS(ex.Params["sni"], ex.Address)
 		b.WriteString("    type: vless\n")
 		fmt.Fprintf(b, "    server: %s\n", ex.Address)
 		fmt.Fprintf(b, "    port: %d\n", ex.Port)
 		fmt.Fprintf(b, "    uuid: %s\n", ex.Params["uuid"])
+		fmt.Fprintf(b, "    network: %s\n", netType)
 		b.WriteString("    udp: true\n")
 		if f := ex.Params["flow"]; f != "" {
 			fmt.Fprintf(b, "    flow: %s\n", f)
 		}
-		if ex.Params["security"] == "reality" || ex.Params["security"] == "tls" {
+		if sec == "reality" || sec == "tls" {
 			b.WriteString("    tls: true\n")
-			fmt.Fprintf(b, "    servername: %s\n", defaultS(ex.Params["sni"], ex.Address))
+			fmt.Fprintf(b, "    servername: %s\n", sni)
+			fmt.Fprintf(b, "    client-fingerprint: %s\n", fp)
 		}
-		if ex.Params["security"] == "reality" {
+		if sec == "reality" {
 			b.WriteString("    reality-opts:\n")
 			fmt.Fprintf(b, "      public-key: %s\n", ex.Params["pbk"])
-			fmt.Fprintf(b, "      short-id: %s\n", ex.Params["sid"])
+			fmt.Fprintf(b, "      short-id: %q\n", ex.Params["sid"])
+			b.WriteString("      support-x25519mlkem768: true\n")
+		} else if sec == "tls" {
+			if pin := ex.Params["pinSHA256"]; pin != "" {
+				b.WriteString("    skip-cert-verify: false\n")
+				fmt.Fprintf(b, "    fingerprint: %s\n", formatColonFingerprint(pin))
+			} else if ex.Params["insecure"] == "1" || ex.Params["insecure"] == "true" {
+				b.WriteString("    skip-cert-verify: true\n")
+			}
+			if alpn := strings.TrimSpace(ex.Params["alpn"]); alpn != "" {
+				fmt.Fprintf(b, "    alpn: [%s]\n", alpn)
+			}
+		}
+		switch netType {
+		case "grpc":
+			b.WriteString("    grpc-opts:\n")
+			fmt.Fprintf(b, "      grpc-service-name: %q\n", defaultS(ex.Params["serviceName"], "cx-grpc"))
+		case "ws":
+			b.WriteString("    ws-opts:\n")
+			fmt.Fprintf(b, "      path: %q\n", defaultS(ex.Params["path"], "/cx-ws"))
+			if h := ex.Params["host"]; h != "" {
+				fmt.Fprintf(b, "      headers:\n        Host: %s\n", h)
+			}
+			b.WriteString("      max-early-data: 2560\n")
+			b.WriteString("      early-data-header-name: Sec-WebSocket-Protocol\n")
+		case "xhttp":
+			mode := defaultS(ex.Params["mode"], "auto")
+			if strings.Contains(strings.ToLower(ex.Params["alpn"]), "h3") {
+				mode = "stream-up"
+			} else if ex.Params["alpn"] == "" && sec == "reality" {
+				b.WriteString("    alpn: [h2]\n")
+			}
+			b.WriteString("    xhttp-opts:\n")
+			fmt.Fprintf(b, "      path: %q\n", defaultS(ex.Params["path"], "/cx-xh2"))
+			fmt.Fprintf(b, "      mode: %s\n", mode)
 		}
 	case "trojan":
 		b.WriteString("    type: trojan\n")
