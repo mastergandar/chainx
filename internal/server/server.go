@@ -9,13 +9,16 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"chainx/internal/analyzer"
+	"chainx/internal/cert"
 	"chainx/internal/crypto"
 	"chainx/internal/dns"
 	"chainx/internal/model"
@@ -29,6 +32,7 @@ import (
 type Server struct {
 	store    *store.Store
 	xrayMgr  *xray.Manager
+	certMgr  *cert.Manager
 	mux      *http.ServeMux
 	sessMu   sync.RWMutex
 	sessions map[string]time.Time
@@ -39,6 +43,7 @@ func New(st *store.Store, xr *xray.Manager) (*Server, error) {
 	s := &Server{
 		store:    st,
 		xrayMgr:  xr,
+		certMgr:  cert.NewManager(xr.Status().DryRun),
 		mux:      http.NewServeMux(),
 		sessions: make(map[string]time.Time),
 	}
@@ -87,6 +92,11 @@ func (s *Server) routes() error {
 	s.mux.HandleFunc("DELETE /api/dns/servers/{id}", s.auth(s.handleDeleteDNSServer))
 	s.mux.HandleFunc("POST /api/dns/probe", s.auth(s.handleProbeDNS))
 	s.mux.HandleFunc("POST /api/xray/reload", s.auth(s.handleReloadXray))
+	s.mux.HandleFunc("GET /api/cert/status", s.auth(s.handleCertStatus))
+	s.mux.HandleFunc("POST /api/cert/issue", s.auth(s.handleCertIssue))
+	s.mux.HandleFunc("POST /api/cert/self-signed", s.auth(s.handleCertSelfSigned))
+	s.mux.HandleFunc("GET /api/logs", s.auth(s.handleGetLogs))
+	s.mux.HandleFunc("POST /api/logs/clear", s.auth(s.handleClearLogs))
 
 	// Dual-core subscription endpoints (secret token auth)
 	s.mux.HandleFunc("GET /sub/{token}", s.handleSubAuto)
@@ -677,6 +687,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		SNI                  *string `json:"sni"`
 		Fingerprint          *string `json:"fingerprint"`
 		IncludeLocalInbounds *bool   `json:"includeLocalInbounds"`
+		XrayLogLevel         *string `json:"xrayLogLevel"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON")
@@ -701,6 +712,13 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		if req.IncludeLocalInbounds != nil {
 			st.Settings.IncludeLocalInbounds = *req.IncludeLocalInbounds
 		}
+		if req.XrayLogLevel != nil {
+			lvl := strings.ToLower(strings.TrimSpace(*req.XrayLogLevel))
+			if lvl != "warning" && lvl != "info" && lvl != "debug" && lvl != "error" {
+				return fmt.Errorf("invalid xrayLogLevel %q", lvl)
+			}
+			st.Settings.XrayLogLevel = lvl
+		}
 		return nil
 	})
 	if err != nil {
@@ -718,6 +736,133 @@ func (s *Server) handleReloadXray(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.buildAPIState(st))
+}
+
+// ---- TLS CERTIFICATES & LOGS ----
+func (s *Server) handleCertStatus(w http.ResponseWriter, r *http.Request) {
+	st := s.store.Snapshot()
+	writeJSON(w, http.StatusOK, s.certMgr.Status(st.Settings.TLSCertPath))
+}
+
+func (s *Server) handleCertIssue(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Domain      string `json:"domain"`
+		Email       string `json:"email"`
+		ApplyAsHost *bool  `json:"applyAsHost"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	applyAsHost := true
+	if req.ApplyAsHost != nil {
+		applyAsHost = *req.ApplyAsHost
+	}
+	cur := s.store.Snapshot()
+	err := s.certMgr.StartIssue(
+		req.Domain,
+		req.Email,
+		cur.Settings.TLSCertPath,
+		cur.Settings.TLSKeyPath,
+		cur.Settings.ServerHost,
+		applyAsHost,
+		func(domain, sha256 string, apply bool) error {
+			updated, err := s.store.Update(func(st *model.State) error {
+				st.Settings.TLSCertSHA256 = sha256
+				if apply {
+					st.Settings.ServerHost = domain
+					for i := range st.Inbounds {
+						if st.Inbounds[i].Security == "tls" {
+							st.Inbounds[i].SNI = domain
+						}
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+			return s.xrayMgr.Apply(updated)
+		},
+	)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, s.certMgr.Status(cur.Settings.TLSCertPath))
+}
+
+func (s *Server) handleCertSelfSigned(w http.ResponseWriter, r *http.Request) {
+	cur := s.store.Snapshot()
+	_ = os.Remove(cur.Settings.TLSCertPath)
+	_ = os.Remove(cur.Settings.TLSKeyPath)
+	sha, err := crypto.EnsureSelfSignedCert(cur.Settings.TLSCertPath, cur.Settings.TLSKeyPath, cur.Settings.SNI)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	updated, err := s.store.Update(func(st *model.State) error {
+		st.Settings.TLSCertSHA256 = sha
+		for i := range st.Inbounds {
+			if st.Inbounds[i].Security == "tls" {
+				st.Inbounds[i].SNI = ""
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_ = s.xrayMgr.Apply(updated)
+	writeJSON(w, http.StatusOK, s.certMgr.Status(updated.Settings.TLSCertPath))
+}
+
+func (s *Server) handleGetLogs(w http.ResponseWriter, r *http.Request) {
+	source := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("source")))
+	if source == "" {
+		source = "xray"
+	}
+	lines := 150
+	if lStr := r.URL.Query().Get("lines"); lStr != "" {
+		if n, err := strconv.Atoi(lStr); err == nil {
+			lines = n
+		}
+	}
+	st := s.store.Snapshot()
+	var content string
+	switch source {
+	case "xray":
+		content = xray.ReadXrayLogs(st.Settings.DataDir, false, lines)
+	case "access":
+		content = xray.ReadXrayLogs(st.Settings.DataDir, true, lines)
+	case "panel":
+		content = xray.ReadJournalUnit("chainx-panel", lines)
+	case "cert":
+		cs := s.certMgr.Status(st.Settings.TLSCertPath)
+		if len(cs.Logs) == 0 {
+			content = "Лог выпуска сертификатов пока пуст. Перейдите в «ArgoX & Настройки» → «SSL / TLS Сертификат»."
+		} else {
+			content = strings.Join(cs.Logs, "\n")
+		}
+	default:
+		writeErr(w, http.StatusBadRequest, "invalid source (expected xray, access, panel, or cert)")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"source":   source,
+		"content":  content,
+		"logLevel": st.Settings.XrayLogLevel,
+	})
+}
+
+func (s *Server) handleClearLogs(w http.ResponseWriter, r *http.Request) {
+	st := s.store.Snapshot()
+	if err := xray.ClearXrayLogs(st.Settings.DataDir); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // ---- DNS ----

@@ -2,6 +2,7 @@ package xray
 
 import (
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -114,10 +115,26 @@ func BuildConfig(st model.State) map[string]any {
 		}
 	}
 
+	lvl := strings.ToLower(strings.TrimSpace(st.Settings.XrayLogLevel))
+	switch lvl {
+	case "debug", "info", "warning", "error":
+	default:
+		lvl = "warning"
+	}
+	logCfg := map[string]any{
+		"loglevel": lvl,
+	}
+	if st.Settings.DataDir != "" {
+		logCfg["error"] = filepath.ToSlash(filepath.Join(st.Settings.DataDir, "xray", "error.log"))
+		if lvl == "info" || lvl == "debug" {
+			logCfg["access"] = filepath.ToSlash(filepath.Join(st.Settings.DataDir, "xray", "access.log"))
+		} else {
+			logCfg["access"] = "none"
+		}
+	}
+
 	cfg := map[string]any{
-		"log": map[string]any{
-			"loglevel": "warning",
-		},
+		"log":   logCfg,
 		"stats": map[string]any{},
 		"api": map[string]any{
 			"tag":      "api",
@@ -421,11 +438,9 @@ func BuildExitOutbound(tag string, ex model.ExitNode, dialerProxy string) map[st
 			stream["wsSettings"] = ws
 		} else if ex.Params["network"] == "grpc" {
 			stream["grpcSettings"] = map[string]any{
-				"serviceName":           ex.Params["serviceName"],
-				"multiMode":             false,
-				"idle_timeout":          300,
-				"health_check_timeout":  20,
-				"permit_without_stream": true,
+				"serviceName":          ex.Params["serviceName"],
+				"multiMode":            false,
+				"initial_windows_size": 65536,
 			}
 		} else if ex.Params["network"] == "xhttp" {
 			mode := defaultVal(ex.Params["mode"], "auto")

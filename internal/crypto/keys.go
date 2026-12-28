@@ -18,6 +18,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"chainx/internal/model"
 )
 
 // GenerateRealityKeypair generates an X25519 keypair encoded in base64 raw URL format,
@@ -110,6 +112,43 @@ func certFingerprintFromPEM(certPEM []byte) (string, error) {
 	}
 	sum := sha256.Sum256(block.Bytes)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// InspectCert parses an x509 PEM certificate file and returns metadata for UI/sync.
+func InspectCert(certPath string) model.CertInfo {
+	if certPath == "" {
+		return model.CertInfo{Exists: false}
+	}
+	data, err := os.ReadFile(certPath)
+	if err != nil {
+		return model.CertInfo{Exists: false}
+	}
+	block, _ := pem.Decode(data)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return model.CertInfo{Exists: false}
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return model.CertInfo{Exists: false}
+	}
+	sum := sha256.Sum256(block.Bytes)
+	issuer := cert.Issuer.CommonName
+	if issuer == "" && len(cert.Issuer.Organization) > 0 {
+		issuer = strings.Join(cert.Issuer.Organization, ", ")
+	}
+	selfSigned := cert.Issuer.String() == cert.Subject.String() || cert.CheckSignatureFrom(cert) == nil
+	daysLeft := int(time.Until(cert.NotAfter).Hours() / 24)
+	return model.CertInfo{
+		Exists:     true,
+		SelfSigned: selfSigned,
+		Subject:    cert.Subject.CommonName,
+		Issuer:     issuer,
+		DNSNames:   cert.DNSNames,
+		NotBefore:  cert.NotBefore.UTC().Format("2006-01-02 15:04 UTC"),
+		NotAfter:   cert.NotAfter.UTC().Format("2006-01-02 15:04 UTC"),
+		DaysLeft:   daysLeft,
+		SHA256:     hex.EncodeToString(sum[:]),
+	}
 }
 
 // NewUUID generates a random RFC 4122 v4 UUID.

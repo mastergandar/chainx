@@ -83,6 +83,14 @@ func Open(cfg Config) (*Store, error) {
 		if len(s.state.DNS.Servers) == 0 {
 			s.state.DNS = DefaultDNSConfig()
 		}
+		if s.state.Settings.XrayLogLevel == "" {
+			s.state.Settings.XrayLogLevel = "warning"
+		}
+		if s.state.Settings.TLSCertPath != "" {
+			if info := crypto.InspectCert(s.state.Settings.TLSCertPath); info.Exists && info.SHA256 != "" {
+				s.state.Settings.TLSCertSHA256 = info.SHA256
+			}
+		}
 		return s, nil
 	}
 
@@ -258,6 +266,7 @@ func Open(cfg Config) (*Store, error) {
 			TLSCertPath:       certPath,
 			TLSKeyPath:        keyPath,
 			TLSCertSHA256:     certFP,
+			XrayLogLevel:      "warning",
 			Fingerprint:       "chrome",
 			DataDir:           cfg.DataDir,
 			XrayBin:           cfg.XrayBin,

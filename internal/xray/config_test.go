@@ -125,7 +125,8 @@ func TestBuildConfig_SixInboundsAndTwoHopChain(t *testing.T) {
 		if ob["tag"] == "exit-grpcex" {
 			ss := ob["streamSettings"].(map[string]any)
 			gs := ss["grpcSettings"].(map[string]any)
-			if gs["multiMode"] == false && gs["health_check_timeout"] == 20 && gs["permit_without_stream"] == true && gs["idle_timeout"] == 300 {
+			_, hasPermit := gs["permit_without_stream"]
+			if gs["multiMode"] == false && gs["initial_windows_size"] == 65536 && !hasPermit {
 				foundGRPC = true
 			}
 		}
@@ -157,7 +158,7 @@ func TestBuildConfig_SixInboundsAndTwoHopChain(t *testing.T) {
 		t.Error("expected exit-h3ex outbound with tlsSettings.allowInsecure=true")
 	}
 	if !foundGRPC {
-		t.Error("expected exit-grpcex outbound with grpcSettings multiMode=false, idle_timeout=300, health_check_timeout=20, permit_without_stream=true")
+		t.Error("expected exit-grpcex outbound with grpcSettings multiMode=false, initial_windows_size=65536, and no permit_without_stream")
 	}
 	if !foundHY2 {
 		t.Error("expected exit-hy2ex outbound with finalmask.quicParams keepAlivePeriod=10, maxIdleTimeout=60")

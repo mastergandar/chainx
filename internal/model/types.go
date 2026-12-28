@@ -108,8 +108,35 @@ type ServerSettings struct {
 	TLSCertSHA256     string `json:"tlsCertSha256"`
 	Fingerprint          string `json:"fingerprint"`
 	IncludeLocalInbounds bool   `json:"includeLocalInbounds"`
+	XrayLogLevel         string `json:"xrayLogLevel"`
 	DataDir              string `json:"dataDir"`
 	XrayBin              string `json:"xrayBin"`
+}
+
+// CertInfo describes the active TLS certificate on disk.
+type CertInfo struct {
+	Exists     bool     `json:"exists"`
+	SelfSigned bool     `json:"selfSigned"`
+	Subject    string   `json:"subject"`
+	Issuer     string   `json:"issuer"`
+	DNSNames   []string `json:"dnsNames,omitempty"`
+	NotBefore  string   `json:"notBefore,omitempty"`
+	NotAfter   string   `json:"notAfter,omitempty"`
+	DaysLeft   int      `json:"daysLeft"`
+	SHA256     string   `json:"sha256"`
+}
+
+// CertStatus combines certificate metadata, port 80 readiness, and live issuance job logs.
+type CertStatus struct {
+	Cert       CertInfo `json:"cert"`
+	Port80Free bool     `json:"port80Free"`
+	Port80Note string   `json:"port80Note,omitempty"`
+	JobState   string   `json:"jobState"` // idle | running | succeeded | failed
+	JobDomain  string   `json:"jobDomain,omitempty"`
+	StartedAt  string   `json:"startedAt,omitempty"`
+	FinishedAt string   `json:"finishedAt,omitempty"`
+	LastError  string   `json:"lastError,omitempty"`
+	Logs       []string `json:"logs"`
 }
 
 // DNSServer represents a plain or encrypted DNS resolver entry.

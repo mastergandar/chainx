@@ -80,8 +80,39 @@ export interface ServerSettings {
   tlsCertSha256: string;
   fingerprint: string;
   includeLocalInbounds: boolean;
+  xrayLogLevel?: string;
   dataDir: string;
   xrayBin: string;
+}
+
+export interface CertInfo {
+  exists: boolean;
+  selfSigned: boolean;
+  subject: string;
+  issuer: string;
+  dnsNames?: string[];
+  notBefore?: string;
+  notAfter?: string;
+  daysLeft: number;
+  sha256: string;
+}
+
+export interface CertStatus {
+  cert: CertInfo;
+  port80Free: boolean;
+  port80Note?: string;
+  jobState: 'idle' | 'running' | 'succeeded' | 'failed';
+  jobDomain?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  lastError?: string;
+  logs: string[];
+}
+
+export interface LogsResponse {
+  source: string;
+  content: string;
+  logLevel: string;
 }
 
 export interface XrayStatus {

@@ -1,4 +1,4 @@
-import type { APIState, DNSConfig, DNSProbeResult, DNSServer } from './types';
+import type { APIState, CertStatus, DNSConfig, DNSProbeResult, DNSServer, LogsResponse } from './types';
 
 const TOKEN_KEY = 'chainx_token';
 
@@ -74,8 +74,17 @@ export const api = {
     request<APIState>(`/api/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteUser: (id: string) =>
     request<APIState>(`/api/users/${id}`, { method: 'DELETE' }),
-  updateSettings: (body: Partial<{ serverHost: string; argoDomain: string; preferredCdn: string; sni: string; fingerprint: string; includeLocalInbounds: boolean }>) =>
+  updateSettings: (body: Partial<{ serverHost: string; argoDomain: string; preferredCdn: string; sni: string; fingerprint: string; includeLocalInbounds: boolean; xrayLogLevel: string }>) =>
     request<APIState>('/api/settings', { method: 'PATCH', body: JSON.stringify(body) }),
+  certStatus: () => request<CertStatus>('/api/cert/status'),
+  issueCert: (body: { domain: string; email?: string; applyAsHost: boolean }) =>
+    request<CertStatus>('/api/cert/issue', { method: 'POST', body: JSON.stringify(body) }),
+  resetSelfSignedCert: () =>
+    request<CertStatus>('/api/cert/self-signed', { method: 'POST' }),
+  getLogs: (source: string, lines = 150) =>
+    request<LogsResponse>(`/api/logs?source=${encodeURIComponent(source)}&lines=${lines}`),
+  clearLogs: () =>
+    request<{ ok: boolean }>('/api/logs/clear', { method: 'POST' }),
   reloadXray: () =>
     request<APIState>('/api/xray/reload', { method: 'POST' }),
   updateDNS: (body: Partial<Omit<DNSConfig, 'servers'>>) =>

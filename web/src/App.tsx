@@ -1,8 +1,8 @@
 import { useEffect, useState, useCallback } from 'react';
 import { api, getToken, setToken } from './api';
-import type { APIState, DNSProbeResult, ExitNode, Inbound, User } from './types';
+import type { APIState, CertStatus, DNSProbeResult, ExitNode, Inbound, User } from './types';
 
-type Tab = 'chains' | 'protocols' | 'dns' | 'subs' | 'argox';
+type Tab = 'chains' | 'protocols' | 'dns' | 'subs' | 'logs' | 'argox';
 type SubFormat = 'xkeen-mihomo' | 'mihomo-provider' | 'mihomo' | 'xray-outbounds' | 'xray-dns' | 'uri';
 
 export default function App() {
@@ -107,6 +107,7 @@ export default function App() {
     { id: 'protocols', icon: '⚡', label: `Протоколы (${state.inbounds.length})` },
     { id: 'dns', icon: '🌐', label: 'DNS', count: state.dns?.servers?.length },
     { id: 'subs', icon: '👥', label: 'Пользователи & Подписки' },
+    { id: 'logs', icon: '📋', label: 'Логи' },
     { id: 'argox', icon: '🛡️', label: 'ArgoX & Настройки' },
   ];
 
@@ -248,7 +249,8 @@ export default function App() {
           )}
           {tab === 'dns' && <DNSTab state={state} setState={setState} notify={notify} />}
           {tab === 'subs' && <SubsTab state={state} setState={setState} notify={notify} />}
-          {tab === 'argox' && <ArgoXTab state={state} setState={setState} notify={notify} />}
+          {tab === 'logs' && <LogsTab state={state} setState={setState} notify={notify} />}
+          {tab === 'argox' && <ArgoXTab state={state} setState={setState} reloadState={loadState} notify={notify} />}
         </div>
       </main>
 
@@ -1373,8 +1375,8 @@ function DNSTab({
   );
 }
 
-// ---- ARGOX & SETTINGS TAB ----
-function ArgoXTab({
+// ---- LOGS TAB ----
+function LogsTab({
   state,
   setState,
   notify,
@@ -1383,14 +1385,379 @@ function ArgoXTab({
   setState: (s: APIState) => void;
   notify: (m: string) => void;
 }) {
+  const [source, setSource] = useState<'xray' | 'access' | 'panel' | 'cert'>('xray');
+  const [content, setContent] = useState('Загрузка логов...');
+  const [filter, setFilter] = useState('');
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [loading, setLoading] = useState(false);
+
+  const loadLogs = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
+    try {
+      const res = await api.getLogs(source, 200);
+      setContent(res.content || '');
+    } catch (e) {
+      setContent(`Ошибка загрузки логов: ${(e as Error).message}`);
+    } finally {
+      if (!quiet) setLoading(false);
+    }
+  }, [source]);
+
+  useEffect(() => {
+    loadLogs(false);
+  }, [loadLogs]);
+
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const id = setInterval(() => loadLogs(true), 3000);
+    return () => clearInterval(id);
+  }, [autoRefresh, loadLogs]);
+
+  const lines = content.split('\n').filter((line) => {
+    if (!filter.trim()) return true;
+    return line.toLowerCase().includes(filter.trim().toLowerCase());
+  });
+
+  const sources: { id: 'xray' | 'access' | 'panel' | 'cert'; label: string }[] = [
+    { id: 'xray', label: 'Xray Core (error.log)' },
+    { id: 'access', label: 'Xray Трафик (access.log)' },
+    { id: 'panel', label: 'ChainX Panel' },
+    { id: 'cert', label: 'TLS / Сертификаты' },
+  ];
+
+  const logLevel = state.settings.xrayLogLevel || 'warning';
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            {sources.map((s) => (
+              <button
+                key={s.id}
+                onClick={() => setSource(s.id)}
+                className={`px-3 py-1.5 rounded-lg border text-xs font-medium ${
+                  source === s.id ? 'badge-primary' : 'bg-[var(--bg)] border-[var(--border)] text-[var(--muted)] hover:text-[var(--fg)]'
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <label className="flex items-center gap-1.5">
+              <span className="text-[var(--muted)]">Уровень Xray:</span>
+              <select
+                value={logLevel}
+                onChange={async (e) => {
+                  try {
+                    const updated = await api.updateSettings({ xrayLogLevel: e.target.value });
+                    setState(updated);
+                    notify(`Уровень логов Xray: ${e.target.value} (перезагрузка...)`);
+                  } catch (err) {
+                    notify(`Ошибка: ${(err as Error).message}`);
+                  }
+                }}
+                className="px-2 py-1 rounded bg-[var(--bg)] border border-[var(--border)] font-mono"
+              >
+                <option value="error">error</option>
+                <option value="warning">warning</option>
+                <option value="info">info (+трафик)</option>
+                <option value="debug">debug</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <input
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Фильтр (например: grpc, hysteria, error, 13.143)..."
+            className="flex-1 min-w-[200px] px-2.5 py-1.5 rounded-lg bg-[var(--bg)] border border-[var(--border)] font-mono"
+          />
+          <label className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--bg)] border border-[var(--border)] cursor-pointer">
+            <input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} />
+            <span>Авто (3s)</span>
+          </label>
+          <button
+            onClick={() => loadLogs(false)}
+            disabled={loading}
+            className="px-3 py-1.5 rounded-lg border border-[var(--border)] hover:border-[var(--primary)] disabled:opacity-50"
+          >
+            ↻ Обновить
+          </button>
+          {(source === 'xray' || source === 'access') && (
+            <button
+              onClick={async () => {
+                try {
+                  await api.clearLogs();
+                  notify('Логи Xray очищены');
+                  loadLogs(false);
+                } catch (err) {
+                  notify(`Ошибка: ${(err as Error).message}`);
+                }
+              }}
+              className="px-3 py-1.5 rounded-lg border border-[var(--border)] text-[var(--muted)] hover:text-[var(--err)]"
+            >
+              Очистить
+            </button>
+          )}
+        </div>
+
+        <div className="rounded-lg bg-[var(--bg)] border border-[var(--border)] p-3 font-mono text-[11px] leading-relaxed overflow-auto max-h-[62vh] whitespace-pre-wrap break-all">
+          {lines.length === 0 ? (
+            <div className="text-[var(--muted)]">Нет строк по фильтру.</div>
+          ) : (
+            lines.map((line, i) => {
+              const low = line.toLowerCase();
+              let cls = 'text-[var(--fg)]';
+              if (low.includes('[error]') || low.includes('failed') || low.includes('error:') || low.includes('enhance_your_calm') || low.includes('timeout')) {
+                cls = 'text-[var(--err)]';
+              } else if (low.includes('[warning]') || low.includes('[warn]') || low.includes('deprecated')) {
+                cls = 'text-[var(--warn)]';
+              } else if (low.includes('accepted') || low.includes('✅')) {
+                cls = 'text-[var(--ok)]';
+              }
+              return (
+                <div key={i} className={cls}>
+                  {line}
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---- TLS CERT CARD ----
+function CertCard({
+  state,
+  reloadState,
+  notify,
+}: {
+  state: APIState;
+  reloadState: () => Promise<void>;
+  notify: (m: string) => void;
+}) {
+  const [status, setStatus] = useState<CertStatus | null>(null);
+  const [domain, setDomain] = useState('');
+  const [email, setEmail] = useState('');
+  const [applyAsHost, setApplyAsHost] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [prevJobState, setPrevJobState] = useState<string>('idle');
+
+  const fetchStatus = useCallback(async () => {
+    try {
+      const s = await api.certStatus();
+      setStatus(s);
+      if (prevJobState === 'running' && s.jobState === 'succeeded') {
+        await reloadState();
+        notify('Сертификат выпущен и применён в Xray!');
+      } else if (prevJobState === 'running' && s.jobState === 'failed') {
+        notify(`Ошибка выпуска сертификата: ${s.lastError || 'см. лог'}`);
+      }
+      setPrevJobState(s.jobState);
+    } catch {
+      // ignore transient errors
+    }
+  }, [prevJobState, reloadState, notify]);
+
+  useEffect(() => {
+    fetchStatus();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (status?.jobState !== 'running') return;
+    const id = setInterval(fetchStatus, 1500);
+    return () => clearInterval(id);
+  }, [status?.jobState, fetchStatus]);
+
+  const cert = status?.cert;
+  const isRunning = status?.jobState === 'running';
+
+  return (
+    <div className="rounded-xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-4 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-sm font-semibold">SSL / TLS Сертификат (Let&apos;s Encrypt)</h2>
+          {cert?.exists ? (
+            <span className={`px-2 py-0.5 rounded-full border ${cert.selfSigned ? 'badge-warn' : 'badge-ok'}`}>
+              {cert.selfSigned ? '⚠️ Self-Signed' : "✅ Let's Encrypt"}
+            </span>
+          ) : (
+            <span className="px-2 py-0.5 rounded-full border badge-neutral">Не найден</span>
+          )}
+          {status && (
+            <span className={`px-2 py-0.5 rounded-full border font-mono ${status.port80Free ? 'badge-ok' : 'badge-warn'}`}>
+              {status.port80Free ? 'Порт 80 свободен' : 'Порт 80 занят'}
+            </span>
+          )}
+        </div>
+        <button
+          onClick={fetchStatus}
+          className="px-2.5 py-1 rounded border border-[var(--border)] text-[var(--muted)] hover:text-[var(--fg)]"
+        >
+          ↻ Обновить статус
+        </button>
+      </div>
+
+      {cert?.exists && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 p-3 rounded-lg bg-[var(--bg)] border border-[var(--border)]">
+          <div>
+            <div className="text-[var(--muted)]">Домен / Subject</div>
+            <div className="font-mono font-medium truncate">{cert.subject || '—'}</div>
+          </div>
+          <div>
+            <div className="text-[var(--muted)]">Издатель</div>
+            <div className="font-mono truncate">{cert.issuer || '—'}</div>
+          </div>
+          <div>
+            <div className="text-[var(--muted)]">Действует до</div>
+            <div className="font-mono">
+              {cert.notAfter || '—'}{' '}
+              <span className={cert.daysLeft < 15 ? 'text-[var(--err)]' : 'text-[var(--ok)]'}>({cert.daysLeft} дн.)</span>
+            </div>
+          </div>
+          <div className="min-w-0">
+            <div className="text-[var(--muted)]">SHA-256 Pin</div>
+            <div className="font-mono truncate" title={cert.sha256}>{cert.sha256 || '—'}</div>
+          </div>
+        </div>
+      )}
+
+      {!status?.port80Free && status?.port80Note && (
+        <div className="p-2.5 rounded-lg border badge-warn">{status.port80Note}</div>
+      )}
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <label className="space-y-1">
+          <span className="text-[var(--muted)] block">Домен (A-запись должна указывать на {state.settings.serverHost})</span>
+          <input
+            value={domain}
+            onChange={(e) => setDomain(e.target.value)}
+            placeholder="edge.example.com"
+            className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg)] border border-[var(--border)] font-mono"
+          />
+        </label>
+        <label className="space-y-1">
+          <span className="text-[var(--muted)] block">Email для Let&apos;s Encrypt (опционально)</span>
+          <input
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="admin@example.com"
+            className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg)] border border-[var(--border)] font-mono"
+          />
+        </label>
+      </div>
+
+      <label className="flex items-start gap-2.5 p-2.5 rounded-lg bg-[var(--bg)] border border-[var(--border)] cursor-pointer">
+        <input type="checkbox" className="mt-0.5" checked={applyAsHost} onChange={(e) => setApplyAsHost(e.target.checked)} />
+        <span>
+          <span className="font-medium block">Сделать домен адресом сервера и SNI для <code>HY2</code> / <code>xHTTP H3</code></span>
+          <span className="text-[var(--muted)]">
+            <code>VLESS Reality</code> останется на <code>{state.settings.sni}</code> и не затронется.
+          </span>
+        </span>
+      </label>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          disabled={isRunning}
+          onClick={async () => {
+            try {
+              const s = await api.resetSelfSignedCert();
+              setStatus(s);
+              await reloadState();
+              notify('Сброшено на Self-Signed сертификат');
+            } catch (err) {
+              notify(`Ошибка: ${(err as Error).message}`);
+            }
+          }}
+          className="px-3 py-1.5 rounded-lg border border-[var(--border)] text-[var(--muted)] hover:text-[var(--fg)] disabled:opacity-50"
+        >
+          Сбросить на Self-Signed
+        </button>
+        <button
+          disabled={isRunning || submitting || !domain.trim()}
+          onClick={async () => {
+            setSubmitting(true);
+            try {
+              const s = await api.issueCert({ domain: domain.trim(), email: email.trim(), applyAsHost });
+              setStatus(s);
+              setPrevJobState(s.jobState);
+              notify('Запущен выпуск сертификата Let\'s Encrypt...');
+            } catch (err) {
+              notify(`Ошибка: ${(err as Error).message}`);
+              fetchStatus();
+            } finally {
+              setSubmitting(false);
+            }
+          }}
+          className="px-4 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-fg)] font-semibold disabled:opacity-50"
+        >
+          {isRunning ? '⏳ Выпускаю...' : "⚡ Выпустить Let's Encrypt"}
+        </button>
+      </div>
+
+      {status && (status.logs.length > 0 || status.jobState !== 'idle') && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[var(--muted)]">Лог выпуска {status.jobDomain ? `(${status.jobDomain})` : ''}</span>
+            <span
+              className={`px-2 py-0.5 rounded-full border font-mono ${
+                status.jobState === 'succeeded'
+                  ? 'badge-ok'
+                  : status.jobState === 'failed'
+                  ? 'badge-err'
+                  : 'badge-primary'
+              }`}
+            >
+              {status.jobState}
+            </span>
+          </div>
+          <pre className="rounded-lg bg-[var(--bg)] border border-[var(--border)] p-2.5 font-mono text-[11px] max-h-56 overflow-auto whitespace-pre-wrap break-all">
+            {status.logs.join('\n') || 'Ожидание вывода acme.sh...'}
+          </pre>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---- ARGOX & SETTINGS TAB ----
+function ArgoXTab({
+  state,
+  setState,
+  reloadState,
+  notify,
+}: {
+  state: APIState;
+  setState: (s: APIState) => void;
+  reloadState: () => Promise<void>;
+  notify: (m: string) => void;
+}) {
   const [serverHost, setServerHost] = useState(state.settings.serverHost);
   const [argoDomain, setArgoDomain] = useState(state.settings.argoDomain);
   const [preferredCdn, setPreferredCdn] = useState(state.settings.preferredCdn);
   const [sni, setSni] = useState(state.settings.sni);
   const [includeLocal, setIncludeLocal] = useState(Boolean(state.settings.includeLocalInbounds));
 
+  useEffect(() => {
+    setServerHost(state.settings.serverHost);
+    setArgoDomain(state.settings.argoDomain);
+    setPreferredCdn(state.settings.preferredCdn);
+    setSni(state.settings.sni);
+    setIncludeLocal(Boolean(state.settings.includeLocalInbounds));
+  }, [state.settings]);
+
   return (
     <div className="space-y-5">
+      <CertCard state={state} reloadState={reloadState} notify={notify} />
+
       <div className="rounded-xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-4">
         <h2 className="text-sm font-semibold">Настройки сервера и Argo</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
