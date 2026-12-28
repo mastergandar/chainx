@@ -181,6 +181,8 @@ func (m *Manager) runIssue(
 		return
 	}
 
+	m.ensurePrereqs()
+
 	acmeSh, err := m.ensureAcmeSh(email)
 	if err != nil {
 		m.fail(err.Error())
@@ -221,6 +223,30 @@ func (m *Manager) runIssue(
 	m.finish("succeeded", "")
 }
 
+func (m *Manager) ensurePrereqs() {
+	var missing []string
+	for _, bin := range []string{"socat", "openssl", "curl", "crontab"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			missing = append(missing, bin)
+		}
+	}
+	if len(missing) == 0 {
+		return
+	}
+	if _, err := exec.LookPath("apt-get"); err == nil {
+		m.appendLog("[ChainX TLS] Устанавливаю зависимости (socat, openssl, curl, cron)...")
+		_ = m.runCmdStream("apt-get", "update", "-qq")
+		if err := m.runCmdStream("apt-get", "install", "-y", "-qq", "socat", "openssl", "curl", "cron"); err != nil {
+			m.appendLog("[WARN] apt-get install завершился с ошибкой: " + err.Error())
+		}
+	} else if _, err := exec.LookPath("apk"); err == nil {
+		m.appendLog("[ChainX TLS] Устанавливаю зависимости (socat, openssl, curl)...")
+		if err := m.runCmdStream("apk", "add", "--no-cache", "socat", "openssl", "curl"); err != nil {
+			m.appendLog("[WARN] apk add завершился с ошибкой: " + err.Error())
+		}
+	}
+}
+
 func (m *Manager) ensureAcmeSh(email string) (string, error) {
 	home := os.Getenv("HOME")
 	candidates := []string{}
@@ -258,7 +284,11 @@ func (m *Manager) ensureAcmeSh(email string) (string, error) {
 	}
 	_ = tmp.Close()
 
-	if err := m.runCmdStream("sh", tmpPath, "-s", "email="+email); err != nil {
+	args := []string{tmpPath, "email=" + email}
+	if _, err := exec.LookPath("crontab"); err != nil {
+		args = append(args, "nocron")
+	}
+	if err := m.runCmdStream("sh", args...); err != nil {
 		return "", fmt.Errorf("install acme.sh: %w", err)
 	}
 	for _, c := range candidates {
@@ -271,6 +301,12 @@ func (m *Manager) ensureAcmeSh(email string) (string, error) {
 
 func (m *Manager) runCmdStream(name string, args ...string) error {
 	cmd := exec.Command(name, args...)
+	env := os.Environ()
+	if os.Getenv("HOME") == "" {
+		env = append(env, "HOME=/root")
+	}
+	env = append(env, "DEBIAN_FRONTEND=noninteractive")
+	cmd.Env = env
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err

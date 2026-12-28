@@ -410,6 +410,14 @@ issue_cert() {
     die "Port 80 is currently busy; stop the service holding port 80 briefly for standalone HTTP-01 validation."
   fi
   mkdir -p "${DATA_DIR}/cert"
+  if ! command -v socat >/dev/null 2>&1 || ! command -v openssl >/dev/null 2>&1; then
+    log "Installing socat, openssl, curl, cron for Let's Encrypt HTTP-01..."
+    if command -v apt-get >/dev/null 2>&1; then
+      DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq socat openssl curl cron >/dev/null || warn "Failed to install some TLS dependencies"
+    elif command -v apk >/dev/null 2>&1; then
+      apk add --no-cache socat openssl curl >/dev/null || warn "Failed to install some TLS dependencies"
+    fi
+  fi
   ACME_SH="$HOME/.acme.sh/acme.sh"
   if [ ! -x "$ACME_SH" ]; then
     if command -v curl >/dev/null 2>&1; then
