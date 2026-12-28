@@ -93,6 +93,8 @@ func TestRenderXKeenMihomo(t *testing.T) {
 		"DST-PORT,6112",
 		"DST-PORT,20481",
 		"support-x25519mlkem768: true",
+		"IP-CIDR,1.2.3.4/32,DIRECT,no-resolve",
+		"IP-CIDR,10.0.0.1/32,DIRECT,no-resolve",
 	} {
 		if !strings.Contains(out, must) {
 			t.Errorf("XKeen-Mihomo YAML missing %q", must)
@@ -127,6 +129,9 @@ func TestRenderXrayOutbounds(t *testing.T) {
 	}
 	if !strings.Contains(out, "dialerProxy") {
 		t.Error("expected dialerProxy for E2E chain")
+	}
+	if strings.Contains(out, `"vnext"`) {
+		t.Error("04_outbounds.json must use flat VLESS settings without legacy vnext")
 	}
 }
 

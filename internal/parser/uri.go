@@ -125,6 +125,9 @@ func parseVLESS(u *url.URL, raw string) (model.ExitNode, error) {
 		"serviceName": q.Get("serviceName"),
 		"alpn":        q.Get("alpn"),
 		"mode":        q.Get("mode"),
+		"pinSHA256":   q.Get("pinSHA256"),
+		"pcs":         q.Get("pcs"),
+		"insecure":    q.Get("insecure"),
 		"encryption":  defaultStr(q.Get("encryption"), "none"),
 	}
 

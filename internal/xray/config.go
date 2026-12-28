@@ -370,12 +370,14 @@ func buildExitOutbound(tag string, ex model.ExitNode, dialerProxy string) map[st
 			"settings": map[string]any{},
 		}
 	case "vless":
-		user := map[string]any{
+		settings := map[string]any{
+			"address":    ex.Address,
+			"port":       ex.Port,
 			"id":         ex.Params["uuid"],
 			"encryption": defaultVal(ex.Params["encryption"], "none"),
 		}
 		if f := ex.Params["flow"]; f != "" {
-			user["flow"] = f
+			settings["flow"] = f
 		}
 		stream := map[string]any{
 			"network":  defaultVal(ex.Params["network"], "tcp"),
@@ -404,8 +406,8 @@ func buildExitOutbound(tag string, ex model.ExitNode, dialerProxy string) map[st
 					tlsCfg["alpn"] = alpn
 				}
 			}
-			if ex.Params["insecure"] == "1" || ex.Params["insecure"] == "true" {
-				tlsCfg["allowInsecure"] = true
+			if pin := cleanPinHex(firstNonEmpty(ex.Params["pinSHA256"], ex.Params["pcs"])); pin != "" {
+				tlsCfg["pinnedPeerCertSha256"] = pin
 			}
 			stream["tlsSettings"] = tlsCfg
 		}
@@ -421,17 +423,9 @@ func buildExitOutbound(tag string, ex model.ExitNode, dialerProxy string) map[st
 			stream["xhttpSettings"] = map[string]any{"path": ex.Params["path"]}
 		}
 		ob = map[string]any{
-			"tag":      tag,
-			"protocol": "vless",
-			"settings": map[string]any{
-				"vnext": []any{
-					map[string]any{
-						"address": ex.Address,
-						"port":    ex.Port,
-						"users":   []any{user},
-					},
-				},
-			},
+			"tag":            tag,
+			"protocol":       "vless",
+			"settings":       settings,
 			"streamSettings": stream,
 		}
 	case "ss":
@@ -439,17 +433,10 @@ func buildExitOutbound(tag string, ex model.ExitNode, dialerProxy string) map[st
 			"tag":      tag,
 			"protocol": "shadowsocks",
 			"settings": map[string]any{
-				"servers": []any{
-					map[string]any{
-						"address":  ex.Address,
-						"port":     ex.Port,
-						"method":   defaultVal(ex.Params["method"], "aes-256-gcm"),
-						"password": ex.Params["password"],
-					},
-				},
-			},
-			"streamSettings": map[string]any{
-				"network": "tcp,udp",
+				"address":  ex.Address,
+				"port":     ex.Port,
+				"method":   defaultVal(ex.Params["method"], "aes-256-gcm"),
+				"password": ex.Params["password"],
 			},
 		}
 	case "hy2":
@@ -457,8 +444,8 @@ func buildExitOutbound(tag string, ex model.ExitNode, dialerProxy string) map[st
 			"serverName": defaultVal(ex.Params["sni"], ex.Address),
 			"alpn":       []string{"h3"},
 		}
-		if ex.Params["insecure"] == "1" || ex.Params["insecure"] == "true" {
-			tlsCfg["allowInsecure"] = true
+		if pin := cleanPinHex(firstNonEmpty(ex.Params["pinSHA256"], ex.Params["pcs"])); pin != "" {
+			tlsCfg["pinnedPeerCertSha256"] = pin
 		}
 		ob = map[string]any{
 			"tag":      tag,
@@ -491,35 +478,25 @@ func buildExitOutbound(tag string, ex model.ExitNode, dialerProxy string) map[st
 			"tag":      tag,
 			"protocol": "trojan",
 			"settings": map[string]any{
-				"servers": []any{
-					map[string]any{
-						"address":  ex.Address,
-						"port":     ex.Port,
-						"password": ex.Params["password"],
-					},
-				},
+				"address":  ex.Address,
+				"port":     ex.Port,
+				"password": ex.Params["password"],
 			},
 			"streamSettings": stream,
 		}
 	case "socks5":
-		server := map[string]any{
+		settings := map[string]any{
 			"address": ex.Address,
 			"port":    ex.Port,
 		}
 		if u := ex.Params["user"]; u != "" {
-			server["users"] = []any{
-				map[string]any{
-					"user": u,
-					"pass": ex.Params["password"],
-				},
-			}
+			settings["user"] = u
+			settings["pass"] = ex.Params["password"]
 		}
 		ob = map[string]any{
 			"tag":      tag,
 			"protocol": "socks",
-			"settings": map[string]any{
-				"servers": []any{server},
-			},
+			"settings": settings,
 		}
 	case "wireguard":
 		mtu := 1280
@@ -587,4 +564,17 @@ func defaultVal(v, fallback string) string {
 		return fallback
 	}
 	return v
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func cleanPinHex(pin string) string {
+	return strings.ToLower(strings.ReplaceAll(strings.TrimSpace(pin), ":", ""))
 }

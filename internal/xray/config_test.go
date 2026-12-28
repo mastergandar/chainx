@@ -31,7 +31,7 @@ func TestBuildConfig_SixInboundsAndTwoHopChain(t *testing.T) {
 			{ID: "direct", Protocol: "direct"},
 			{ID: "de", Name: "DE", Protocol: "ss", Address: "10.0.0.1", Port: 41022, Params: map[string]string{"method": "aes-256-gcm", "password": "pw"}},
 			{ID: "nl", Name: "NL", Protocol: "vless", Address: "10.0.0.2", Port: 443, Params: map[string]string{"uuid": "u1", "network": "tcp", "security": "reality", "pbk": "p", "sni": "example.com"}},
-			{ID: "h3ex", Name: "H3Exit", Protocol: "vless", Address: "10.0.0.3", Port: 40006, Params: map[string]string{"uuid": "u2", "network": "xhttp", "security": "tls", "sni": "addons.mozilla.org", "alpn": "h3", "insecure": "1", "path": "/cx-xh3"}},
+			{ID: "h3ex", Name: "H3Exit", Protocol: "vless", Address: "10.0.0.3", Port: 40006, Params: map[string]string{"uuid": "u2", "network": "xhttp", "security": "tls", "sni": "addons.mozilla.org", "alpn": "h3", "pinSHA256": "1F:C0:0B:46:AC:8C:7D:BF:34:A6:13:A3:0D:CF:D4:14:21:3A:DE:58:B6:1F:B9:E7:B0:9B:FF:19:14:A2:C4:63", "path": "/cx-xh3"}},
 		},
 		Chains: []model.Chain{
 			{ID: "c1", Name: "1hop", Mode: "server", InboundID: "hy2", ExitIDs: []string{"de"}, Enabled: true},
@@ -105,8 +105,11 @@ func TestBuildConfig_SixInboundsAndTwoHopChain(t *testing.T) {
 		if ob["tag"] == "exit-h3ex" {
 			ss := ob["streamSettings"].(map[string]any)
 			tlsCfg := ss["tlsSettings"].(map[string]any)
-			if tlsCfg["allowInsecure"] == true {
+			if tlsCfg["pinnedPeerCertSha256"] == "1fc00b46ac8c7dbf34a613a30dcfd414213ade58b61fb9e7b09bff1914a2c463" {
 				foundH3 = true
+			}
+			if _, hasInsecure := tlsCfg["allowInsecure"]; hasInsecure {
+				t.Error("exit-h3ex must not use removed allowInsecure")
 			}
 		}
 		if ob["protocol"] == "blackhole" {
@@ -118,5 +121,19 @@ func TestBuildConfig_SixInboundsAndTwoHopChain(t *testing.T) {
 	}
 	if !foundH3 {
 		t.Error("expected exit-h3ex outbound with tlsSettings.allowInsecure=true")
+	}
+	// Ensure no removed legacy vnext/servers wrappers remain (Xray 26.12+)
+	for _, item := range outbounds {
+		ob := item.(map[string]any)
+		settings, ok := ob["settings"].(map[string]any)
+		if !ok {
+			continue
+		}
+		if _, hasVnext := settings["vnext"]; hasVnext {
+			t.Errorf("outbound %v must not use legacy settings.vnext", ob["tag"])
+		}
+		if _, hasServers := settings["servers"]; hasServers {
+			t.Errorf("outbound %v must not use legacy settings.servers", ob["tag"])
+		}
 	}
 }

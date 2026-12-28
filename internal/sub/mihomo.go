@@ -2,6 +2,7 @@ package sub
 
 import (
 	"fmt"
+	"net"
 	"strings"
 
 	"chainx/internal/crypto"
@@ -357,7 +358,29 @@ rule-providers:
 
 # --- Правила ---
 rules:
-  - RULE-SET,adlist@domain,REJECT
+`)
+	// Auto-bypass own VPS & Exit IPs so XKeen-Mihomo never loops or steals SSH traffic
+	seenIPs := make(map[string]bool)
+	addDirectIP := func(addr string) {
+		ip := net.ParseIP(strings.TrimSpace(addr))
+		if ip == nil {
+			return
+		}
+		if ip4 := ip.To4(); ip4 != nil {
+			s := ip4.String()
+			if !seenIPs[s] && s != "127.0.0.1" {
+				seenIPs[s] = true
+				fmt.Fprintf(&b, "  - IP-CIDR,%s/32,DIRECT,no-resolve\n", s)
+			}
+		}
+	}
+	addDirectIP(st.Settings.ServerHost)
+	for _, ex := range st.Exits {
+		if !ex.Builtin {
+			addDirectIP(ex.Address)
+		}
+	}
+	b.WriteString(`  - RULE-SET,adlist@domain,REJECT
   # --- Игровые EU-серверы (выше блокировки QUIC/UDP 443) ---
   - RULE-SET,deltaforce@classical,🎯Delta Force (EU)
   - RULE-SET,poe@classical,⚔️Path of Exile (EU)

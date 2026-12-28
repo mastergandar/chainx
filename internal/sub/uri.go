@@ -108,7 +108,9 @@ func formatShareURI(st model.State, ib model.Inbound, name, uuid, hy2Auth string
 		}
 		if ib.ID == "xhttp-h3" {
 			q.Set("alpn", "h3")
-			q.Set("insecure", "1")
+			if st.Settings.TLSCertSHA256 != "" {
+				q.Set("pinSHA256", st.Settings.TLSCertSHA256)
+			}
 		}
 	}
 	return fmt.Sprintf("vless://%s@%s:%d?%s#%s", uuid, host, port, q.Encode(), remark)

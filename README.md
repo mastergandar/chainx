@@ -5,7 +5,7 @@
 ![Go 1.24](https://img.shields.io/badge/Go-1.24-00ADD8?logo=go&logoColor=white)
 ![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![License MIT](https://img.shields.io/badge/License-MIT-34d399)
-![Release v0.1.1](https://img.shields.io/badge/Release-v0.1.1-8b8cf7)
+![Release v0.1.2](https://img.shields.io/badge/Release-v0.1.2-8b8cf7)
 
 ---
 

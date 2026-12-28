@@ -109,6 +109,13 @@ func buildXrayClientOutbound(tag string, st model.State, ib model.Inbound, uuid,
 
 	var ob map[string]any
 	if ib.Protocol == "hysteria" {
+		tlsCfg := map[string]any{
+			"serverName": sni,
+			"alpn":       []string{"h3"},
+		}
+		if st.Settings.TLSCertSHA256 != "" {
+			tlsCfg["pinnedPeerCertSha256"] = st.Settings.TLSCertSHA256
+		}
 		ob = map[string]any{
 			"tag":      tag,
 			"protocol": "hysteria",
@@ -118,13 +125,9 @@ func buildXrayClientOutbound(tag string, st model.State, ib model.Inbound, uuid,
 				"port":    port,
 			},
 			"streamSettings": map[string]any{
-				"network":  "hysteria",
-				"security": "tls",
-				"tlsSettings": map[string]any{
-					"serverName":    sni,
-					"alpn":          []string{"h3"},
-					"allowInsecure": true,
-				},
+				"network":     "hysteria",
+				"security":    "tls",
+				"tlsSettings": tlsCfg,
 				"hysteriaSettings": map[string]any{
 					"version": 2,
 					"auth":    hy2Auth,
@@ -137,12 +140,14 @@ func buildXrayClientOutbound(tag string, st model.State, ib model.Inbound, uuid,
 			port = 443
 			sni = st.Settings.ArgoDomain
 		}
-		user := map[string]any{
+		settings := map[string]any{
+			"address":    server,
+			"port":       port,
 			"id":         uuid,
 			"encryption": "none",
 		}
 		if ib.Flow != "" {
-			user["flow"] = ib.Flow
+			settings["flow"] = ib.Flow
 		}
 		stream := map[string]any{
 			"network":  ib.Network,
@@ -156,11 +161,14 @@ func buildXrayClientOutbound(tag string, st model.State, ib model.Inbound, uuid,
 				"shortId":     st.Settings.RealityShortID,
 			}
 		} else if ib.Security == "tls" {
-			stream["tlsSettings"] = map[string]any{
-				"serverName":    sni,
-				"fingerprint":   fp,
-				"allowInsecure": true,
+			tlsCfg := map[string]any{
+				"serverName":  sni,
+				"fingerprint": fp,
 			}
+			if st.Settings.TLSCertSHA256 != "" {
+				tlsCfg["pinnedPeerCertSha256"] = st.Settings.TLSCertSHA256
+			}
+			stream["tlsSettings"] = tlsCfg
 		} else if ib.Network == "ws" && st.Settings.ArgoDomain != "" {
 			stream["security"] = "tls"
 			stream["tlsSettings"] = map[string]any{
@@ -184,17 +192,9 @@ func buildXrayClientOutbound(tag string, st model.State, ib model.Inbound, uuid,
 			}
 		}
 		ob = map[string]any{
-			"tag":      tag,
-			"protocol": "vless",
-			"settings": map[string]any{
-				"vnext": []any{
-					map[string]any{
-						"address": server,
-						"port":    port,
-						"users":   []any{user},
-					},
-				},
-			},
+			"tag":            tag,
+			"protocol":       "vless",
+			"settings":       settings,
 			"streamSettings": stream,
 		}
 	}
