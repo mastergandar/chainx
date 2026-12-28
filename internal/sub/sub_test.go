@@ -27,6 +27,7 @@ func testState() (model.State, model.User) {
 			SNI:              "addons.mozilla.org",
 			RealityPublicKey: "PUBKEY",
 			RealityShortID:   "01020304",
+			TLSCertSHA256:    "1fc00b46ac8c7dbf34a613a30dcfd414213ade58b61fb9e7b09bff1914a2c463",
 			Fingerprint:      "chrome",
 		},
 		Inbounds: []model.Inbound{
@@ -60,9 +61,41 @@ func testState() (model.State, model.User) {
 func TestRenderMihomoFull(t *testing.T) {
 	st, u := testState()
 	out := RenderMihomoFull(st, u)
-	for _, must := range []string{"dns:", "enhanced-mode: fake-ip", "default-nameserver:", "nameserver-policy:", "proxies:", "Auto-Best", "dialer-proxy:", "hysteria2", "Gaming DE [DE]", "skk.moe"} {
+	for _, must := range []string{
+		"dns:", "enhanced-mode: fake-ip", "default-nameserver:", "nameserver-policy:",
+		"proxies:", "Auto-Best", "dialer-proxy:", "hysteria2", "Gaming DE [DE]", "skk.moe",
+		"support-x25519mlkem768: true",
+		"1F:C0:0B:46:AC:8C:7D:BF:34:A6:13:A3:0D:CF:D4:14:21:3A:DE:58:B6:1F:B9:E7:B0:9B:FF:19:14:A2:C4:63",
+		"hop-interval: 30",
+		"max-early-data: 2560",
+	} {
 		if !strings.Contains(out, must) {
 			t.Errorf("Mihomo YAML missing %q", must)
+		}
+	}
+}
+
+func TestRenderXKeenMihomo(t *testing.T) {
+	st, u := testState()
+	out := RenderXKeenMihomo(st, u)
+	for _, must := range []string{
+		"tproxy-port: 1181",
+		"redir-port: 1182",
+		"zashboard",
+		"external-controller: 0.0.0.0:9090",
+		"dns:",
+		"proxies:",
+		"⛓Chains",
+		"🎯Delta Force (EU)",
+		"⚔️Path of Exile (EU)",
+		"playdeltaforce.com",
+		"pathofexile.com",
+		"DST-PORT,6112",
+		"DST-PORT,20481",
+		"support-x25519mlkem768: true",
+	} {
+		if !strings.Contains(out, must) {
+			t.Errorf("XKeen-Mihomo YAML missing %q", must)
 		}
 	}
 }

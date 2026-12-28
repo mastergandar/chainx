@@ -19,6 +19,8 @@ INSTALL_ARGO="no"
 ARGO_TOKEN=""
 LOCAL_BINARY=""
 UNINSTALL="no"
+UPDATE_ONLY="no"
+CERT_DOMAIN=""
 
 log() { printf '[ChainX] %s\n' "$*"; }
 warn() { printf '[ChainX WARN] %s\n' "$*" >&2; }
@@ -33,6 +35,8 @@ while [ $# -gt 0 ]; do
     --hop-range) HOP_RANGE="$2"; shift 2 ;;
     --argo) INSTALL_ARGO="yes"; shift ;;
     --argo-token) INSTALL_ARGO="yes"; ARGO_TOKEN="$2"; shift 2 ;;
+    --update) UPDATE_ONLY="yes"; shift ;;
+    --cert-domain) CERT_DOMAIN="$2"; shift 2 ;;
     --uninstall) UNINSTALL="yes"; shift ;;
     *) die "Unknown flag: $1" ;;
   esac
@@ -289,13 +293,91 @@ EOF
   fi
 }
 
+update_chainx() {
+  log "Updating ChainX binary (data in ${DATA_DIR} and ArgoX are NOT touched)..."
+  mkdir -p "$BIN_DIR"
+  tmp_bin="${CHAINX_BIN}.new"
+  if [ -n "$LOCAL_BINARY" ]; then
+    [ -f "$LOCAL_BINARY" ] || die "Binary not found: $LOCAL_BINARY"
+    cp "$LOCAL_BINARY" "$tmp_bin"
+  elif [ -f "./dist/chainx-linux-${GO_ARCH}" ]; then
+    cp "./dist/chainx-linux-${GO_ARCH}" "$tmp_bin"
+  else
+    url="https://github.com/mastergandar/chainx/releases/latest/download/chainx-linux-${GO_ARCH}"
+    log "Downloading ${url}..."
+    if command -v curl >/dev/null 2>&1; then
+      curl -fsSL "$url" -o "$tmp_bin" || die "Failed to download $url"
+    elif command -v wget >/dev/null 2>&1; then
+      wget -qO "$tmp_bin" "$url" || die "Failed to download $url"
+    else
+      die "Neither curl nor wget found"
+    fi
+  fi
+  chmod +x "$tmp_bin"
+  if [ "$INIT_SYS" = "systemd" ]; then
+    systemctl stop chainx-panel >/dev/null 2>&1 || true
+    mv "$tmp_bin" "$CHAINX_BIN"
+    systemctl start chainx-panel
+    sleep 1
+    systemctl restart chainx-xray >/dev/null 2>&1 || true
+    log "Updated and restarted chainx-panel & chainx-xray."
+  else
+    mv "$tmp_bin" "$CHAINX_BIN"
+    log "Updated binary at ${CHAINX_BIN}. Restart ChainX manually."
+  fi
+}
+
+issue_cert() {
+  domain="$1"
+  [ -n "$domain" ] || return 0
+  log "Issuing free Let's Encrypt TLS certificate for ${domain}..."
+  if port_in_use 80; then
+    die "Port 80 is currently busy; stop the service holding port 80 briefly for standalone HTTP-01 validation."
+  fi
+  mkdir -p "${DATA_DIR}/cert"
+  ACME_SH="$HOME/.acme.sh/acme.sh"
+  if [ ! -x "$ACME_SH" ]; then
+    if command -v curl >/dev/null 2>&1; then
+      curl -fsSL https://get.acme.sh | sh -s email="admin@${domain}" || die "acme.sh install failed"
+    else
+      wget -qO- https://get.acme.sh | sh -s email="admin@${domain}" || die "acme.sh install failed"
+    fi
+  fi
+  "$ACME_SH" --set-default-ca --server letsencrypt >/dev/null 2>&1 || true
+  "$ACME_SH" --issue --standalone -d "$domain" --keylength ec-256 || die "Certificate issue failed for ${domain}"
+  reload_cmd="true"
+  if [ "$INIT_SYS" = "systemd" ]; then
+    reload_cmd="systemctl restart chainx-xray chainx-panel"
+  fi
+  "$ACME_SH" --install-cert -d "$domain" --ecc \
+    --fullchain-file "${DATA_DIR}/cert/cert.pem" \
+    --key-file "${DATA_DIR}/cert/key.pem" \
+    --reloadcmd "$reload_cmd" || die "Certificate install failed"
+  log "Certificate installed to ${DATA_DIR}/cert/{cert.pem,key.pem} with auto-renewal."
+  log "Next: set 'Публичный IP / домен VPS' to '${domain}' in ChainX Panel -> ArgoX & Настройки."
+}
+
 if [ "$UNINSTALL" = "yes" ]; then
   uninstall_chainx
 fi
 
-[ "$(id -u)" -eq 0 ] || die "Run as root (sudo sh install.sh)"
+[ "$(id -u)" -eq 0 ] || die "Run as root (sh install.sh)"
 detect_arch
 detect_init
+
+if [ "$UPDATE_ONLY" = "yes" ]; then
+  update_chainx
+  if [ -n "$CERT_DOMAIN" ]; then
+    issue_cert "$CERT_DOMAIN"
+  fi
+  exit 0
+fi
+
+if [ -n "$CERT_DOMAIN" ] && [ -x "$CHAINX_BIN" ]; then
+  issue_cert "$CERT_DOMAIN"
+  exit 0
+fi
+
 preflight_argox_audit
 
 mkdir -p "$BIN_DIR" "$DATA_DIR"
@@ -306,6 +388,9 @@ setup_hy2_hopping
 
 if [ "$INIT_SYS" = "systemd" ]; then
   write_systemd_units
+  if [ -n "$CERT_DOMAIN" ]; then
+    issue_cert "$CERT_DOMAIN"
+  fi
   log "Installation complete!"
   log "Panel (local): http://127.0.0.1:${PANEL_PORT}/panel/"
   log "View initial admin password: journalctl -u chainx-panel -n 30 --no-pager"

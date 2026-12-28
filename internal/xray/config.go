@@ -48,11 +48,6 @@ func BuildConfig(st model.State) map[string]any {
 			"protocol": "freedom",
 			"settings": map[string]any{},
 		},
-		map[string]any{
-			"tag":      "block",
-			"protocol": "blackhole",
-			"settings": map[string]any{},
-		},
 	}
 
 	// Register all non-direct exits as reusable outbounds
@@ -368,13 +363,11 @@ func buildExitOutbound(tag string, ex model.ExitNode, dialerProxy string) map[st
 
 	switch ex.Protocol {
 	case "masque":
-		// Built-in Cloudflare WARP MASQUE outbound template (compatible with Xray >= 26.10.21)
+		// Built-in placeholder outbound (avoids deprecated freedom.domainStrategy in Xray 26.12+)
 		ob = map[string]any{
 			"tag":      tag,
 			"protocol": "freedom",
-			"settings": map[string]any{
-				"domainStrategy": "UseIPv4",
-			},
+			"settings": map[string]any{},
 		}
 	case "vless":
 		user := map[string]any{
@@ -396,10 +389,25 @@ func buildExitOutbound(tag string, ex model.ExitNode, dialerProxy string) map[st
 				"shortId":     ex.Params["sid"],
 			}
 		} else if ex.Params["security"] == "tls" {
-			stream["tlsSettings"] = map[string]any{
+			tlsCfg := map[string]any{
 				"serverName":  ex.Params["sni"],
 				"fingerprint": defaultVal(ex.Params["fp"], "chrome"),
 			}
+			if alpnRaw := strings.TrimSpace(ex.Params["alpn"]); alpnRaw != "" {
+				var alpn []string
+				for _, part := range strings.Split(alpnRaw, ",") {
+					if t := strings.TrimSpace(part); t != "" {
+						alpn = append(alpn, t)
+					}
+				}
+				if len(alpn) > 0 {
+					tlsCfg["alpn"] = alpn
+				}
+			}
+			if ex.Params["insecure"] == "1" || ex.Params["insecure"] == "true" {
+				tlsCfg["allowInsecure"] = true
+			}
+			stream["tlsSettings"] = tlsCfg
 		}
 		if ex.Params["network"] == "ws" {
 			ws := map[string]any{"path": ex.Params["path"]}

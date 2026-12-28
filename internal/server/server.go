@@ -87,6 +87,7 @@ func (s *Server) routes() error {
 	s.mux.HandleFunc("GET /sub/{token}", s.handleSubAuto)
 	s.mux.HandleFunc("GET /sub/{token}/mihomo", s.handleSubMihomoFull)
 	s.mux.HandleFunc("GET /sub/{token}/mihomo-provider", s.handleSubMihomoProvider)
+	s.mux.HandleFunc("GET /sub/{token}/xkeen-mihomo", s.handleSubXKeenMihomo)
 	s.mux.HandleFunc("GET /sub/{token}/xray-outbounds", s.handleSubXrayOutbounds)
 	s.mux.HandleFunc("GET /sub/{token}/xray-dns", s.handleSubXrayDNS)
 	s.mux.HandleFunc("GET /sub/{token}/uri", s.handleSubURI)
@@ -993,6 +994,17 @@ func (s *Server) handleSubMihomoProvider(w http.ResponseWriter, r *http.Request)
 	}
 	w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
 	_, _ = w.Write([]byte(sub.RenderMihomoProvider(st, u)))
+}
+
+func (s *Server) handleSubXKeenMihomo(w http.ResponseWriter, r *http.Request) {
+	st, u, ok := s.findUserByToken(r.PathValue("token"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="xkeen-mihomo.yaml"`)
+	_, _ = w.Write([]byte(sub.RenderXKeenMihomo(st, u)))
 }
 
 func (s *Server) handleSubXrayOutbounds(w http.ResponseWriter, r *http.Request) {

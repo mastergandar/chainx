@@ -26,6 +26,7 @@ func main() {
 	adminPass := os.Getenv("CHAINX_ADMIN_PASS")
 	dryRun := strings.EqualFold(os.Getenv("CHAINX_DRY_RUN"), "true") || os.Getenv("CHAINX_DRY_RUN") == "1"
 	seedDemo := strings.EqualFold(os.Getenv("CHAINX_SEED_DEMO"), "true") || os.Getenv("CHAINX_SEED_DEMO") == "1"
+	panelTLS := strings.EqualFold(os.Getenv("CHAINX_PANEL_TLS"), "true") || os.Getenv("CHAINX_PANEL_TLS") == "1"
 
 	st, err := store.Open(store.Config{
 		DataDir:      dataDir,
@@ -68,6 +69,13 @@ func main() {
 		Addr:              addr,
 		Handler:           srv,
 		ReadHeaderTimeout: 10 * time.Second,
+	}
+	if panelTLS && snap.Settings.TLSCertPath != "" && snap.Settings.TLSKeyPath != "" {
+		log.Printf("ChainX Panel TLS enabled (cert=%s)", snap.Settings.TLSCertPath)
+		if err := httpServer.ListenAndServeTLS(snap.Settings.TLSCertPath, snap.Settings.TLSKeyPath); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("https server: %v", err)
+		}
+		return
 	}
 	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("http server: %v", err)

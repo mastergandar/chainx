@@ -3,7 +3,7 @@ import { api, getToken, setToken } from './api';
 import type { APIState, DNSProbeResult, ExitNode, Inbound, User } from './types';
 
 type Tab = 'chains' | 'protocols' | 'dns' | 'subs' | 'argox';
-type SubFormat = 'mihomo-provider' | 'mihomo' | 'xray-outbounds' | 'xray-dns' | 'uri';
+type SubFormat = 'xkeen-mihomo' | 'mihomo-provider' | 'mihomo' | 'xray-outbounds' | 'xray-dns' | 'uri';
 
 export default function App() {
   const [authed, setAuthed] = useState<boolean>(Boolean(getToken()));
@@ -911,6 +911,7 @@ function SubsTab({
           <div className="px-4 py-3 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
             <div className="flex gap-1.5 overflow-x-auto whitespace-nowrap">
               {([
+                ['xkeen-mihomo', 'XKeen-Mihomo (Zashboard)'],
                 ['mihomo-provider', 'Mihomo provider'],
                 ['mihomo', 'Mihomo full'],
                 ['xray-outbounds', 'Xray 04_outbounds.json'],

@@ -31,6 +31,7 @@ func TestBuildConfig_SixInboundsAndTwoHopChain(t *testing.T) {
 			{ID: "direct", Protocol: "direct"},
 			{ID: "de", Name: "DE", Protocol: "ss", Address: "10.0.0.1", Port: 41022, Params: map[string]string{"method": "aes-256-gcm", "password": "pw"}},
 			{ID: "nl", Name: "NL", Protocol: "vless", Address: "10.0.0.2", Port: 443, Params: map[string]string{"uuid": "u1", "network": "tcp", "security": "reality", "pbk": "p", "sni": "example.com"}},
+			{ID: "h3ex", Name: "H3Exit", Protocol: "vless", Address: "10.0.0.3", Port: 40006, Params: map[string]string{"uuid": "u2", "network": "xhttp", "security": "tls", "sni": "addons.mozilla.org", "alpn": "h3", "insecure": "1", "path": "/cx-xh3"}},
 		},
 		Chains: []model.Chain{
 			{ID: "c1", Name: "1hop", Mode: "server", InboundID: "hy2", ExitIDs: []string{"de"}, Enabled: true},
@@ -88,9 +89,10 @@ func TestBuildConfig_SixInboundsAndTwoHopChain(t *testing.T) {
 		t.Errorf("len(inbounds) = %d, want 7", len(inbounds))
 	}
 
-	// Verify 2-hop derived outbound has dialerProxy
+	// Verify 2-hop derived outbound has dialerProxy and xhttp-h3 exit keeps allowInsecure+alpn
 	outbounds := cfg["outbounds"].([]any)
 	foundDialer := false
+	foundH3 := false
 	for _, item := range outbounds {
 		ob := item.(map[string]any)
 		if ob["tag"] == "chain-c2-hop2" {
@@ -100,8 +102,21 @@ func TestBuildConfig_SixInboundsAndTwoHopChain(t *testing.T) {
 				foundDialer = true
 			}
 		}
+		if ob["tag"] == "exit-h3ex" {
+			ss := ob["streamSettings"].(map[string]any)
+			tlsCfg := ss["tlsSettings"].(map[string]any)
+			if tlsCfg["allowInsecure"] == true {
+				foundH3 = true
+			}
+		}
+		if ob["protocol"] == "blackhole" {
+			t.Error("did not expect unused blackhole outbound")
+		}
 	}
 	if !foundDialer {
 		t.Error("expected derived outbound chain-c2-hop2 with sockopt.dialerProxy=exit-de")
+	}
+	if !foundH3 {
+		t.Error("expected exit-h3ex outbound with tlsSettings.allowInsecure=true")
 	}
 }

@@ -5,7 +5,7 @@
 ![Go 1.24](https://img.shields.io/badge/Go-1.24-00ADD8?logo=go&logoColor=white)
 ![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![License MIT](https://img.shields.io/badge/License-MIT-34d399)
-![Release v0.1.0](https://img.shields.io/badge/Release-v0.1.0-8b8cf7)
+![Release v0.1.1](https://img.shields.io/badge/Release-v0.1.1-8b8cf7)
 
 ---
 
@@ -109,22 +109,45 @@ ChainX изначально спроектирован так, чтобы его
 
 ### Вариант 1 — Скрипт установки (Debian / Ubuntu / Alpine)
 
+*(Под пользователем `root` — без `sudo`; если не под `root`, добавьте `sudo` перед `sh`.)*
+
 ```bash
 # Стандартная установка (скачает последний релиз chainx + Xray-core):
-curl -fsSL https://raw.githubusercontent.com/mastergandar/chainx/main/scripts/install.sh | sudo sh
+curl -fsSL https://raw.githubusercontent.com/mastergandar/chainx/main/scripts/install.sh | sh
 
 # С отдельным Cloudflare Argo Tunnel (отдельный /opt/chainx/bin/cloudflared):
-curl -fsSL https://raw.githubusercontent.com/mastergandar/chainx/main/scripts/install.sh | sudo sh -s -- --argo
+curl -fsSL https://raw.githubusercontent.com/mastergandar/chainx/main/scripts/install.sh | sh -s -- --argo
 
 # Свой бинарник или кастомные порты:
-sudo sh scripts/install.sh --binary ./chainx-linux-amd64 --base-port 41001 --panel-port 48080
+sh scripts/install.sh --binary ./chainx-linux-amd64 --base-port 41001 --panel-port 48080
 
 # Посмотреть стартовый пароль администратора и ссылку подписки Owner:
 journalctl -u chainx-panel -n 30 --no-pager
 
 # Полное удаление ChainX (ArgoX не затрагивается):
-curl -fsSL https://raw.githubusercontent.com/mastergandar/chainx/main/scripts/install.sh | sudo sh -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/mastergandar/chainx/main/scripts/install.sh | sh -s -- --uninstall
 ```
+
+### Обновление (`--update`)
+
+Безопасно обновляет бинарник `/opt/chainx/bin/chainx` до последнего релиза с GitHub и перезапускает `chainx-panel` и `chainx-xray`. Данные в `/opt/chainx/data` и установленный `ArgoX` **не затрагиваются**:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mastergandar/chainx/main/scripts/install.sh | sh -s -- --update
+```
+
+### Свой домен и бесплатный Let's Encrypt сертификат (`--cert-domain`)
+
+Чтобы не светить голым IP в клиентах и получить настоящий бесплатный TLS-сертификат (с автопродлением через `acme.sh`):
+
+1. В DNS вашего домена создайте A-запись (например, `node1.example.com → <IP_VPS>`) в режиме **DNS only** (серое облако в Cloudflare).
+2. На VPS выполните (порт `80` должен быть свободен на момент выпуска):
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/mastergandar/chainx/main/scripts/install.sh | sh -s -- --cert-domain node1.example.com
+   ```
+3. В панели ChainX (**`ArgoX & Настройки`**) укажите `node1.example.com` в поле **«Публичный IP / домен VPS»** и сохраните.
+
+*(Опционально панель и `/sub/*` можно дополнительно скрыть за постоянным **Cloudflare Argo Tunnel** с `--argo-token <TOKEN>`.)*
 
 По умолчанию панель слушает только `127.0.0.1:48080` (для безопасности). Открыть её локально можно через SSH-туннель:
 
@@ -221,8 +244,9 @@ curl -fsSL "https://<ваш-домен>/sub/<token>/xray-outbounds" -o /tmp/04_o
 
 ### Публичные подписки (по токену пользователя)
 * `GET /sub/{token}` — автодетект клиента (`Mihomo` / `URI`)
+* `GET /sub/{token}/xkeen-mihomo` — **полный конфиг XKeen-Mihomo + Zashboard UI** (`tproxy-port: 1181`, `dns:`, `.mrs` rule-providers, сервисные группы с иконками, игровые группы **`🎯Delta Force (EU)`** и **`⚔️Path of Exile (EU)`**, `support-x25519mlkem768: true`)
 * `GET /sub/{token}/mihomo-provider` — YAML `proxy-provider`
-* `GET /sub/{token}/mihomo` — полный `config.yaml` (вкл. `dns:` и `Auto-Best`)
+* `GET /sub/{token}/mihomo` — компактный `config.yaml` (вкл. `dns:` и `Auto-Best`)
 * `GET /sub/{token}/xray-outbounds` — `04_outbounds.json` для XKeen-Xray
 * `GET /sub/{token}/xray-dns` — `03_dns.json` для XKeen-Xray
 * `GET /sub/{token}/uri` — Base64 URI-список (`?raw=1` для plain-text)
