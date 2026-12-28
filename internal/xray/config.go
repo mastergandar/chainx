@@ -43,11 +43,22 @@ func BuildConfig(st model.State) map[string]any {
 		inbounds = append(inbounds, buildInbound(ib, st))
 	}
 
+	ds := st.DNS.QueryStrategy
+	if ds != "UseIPv4" && ds != "UseIP" && ds != "UseIPv6" {
+		ds = "UseIPv4"
+	}
 	outbounds := []any{
 		map[string]any{
 			"tag":      "direct",
 			"protocol": "freedom",
 			"settings": map[string]any{},
+			"streamSettings": map[string]any{
+				"sockopt": map[string]any{
+					"tcpNoDelay":     true,
+					"tcpFastOpen":    true,
+					"domainStrategy": ds,
+				},
+			},
 		},
 	}
 
@@ -362,6 +373,15 @@ func buildInbound(ib model.Inbound, st model.State) map[string]any {
 		listen = "0.0.0.0"
 	}
 
+	if ib.Protocol != "hysteria" {
+		stream["sockopt"] = map[string]any{
+			"tcpNoDelay":           true,
+			"tcpFastOpen":          true,
+			"tcpKeepAliveIdle":     60,
+			"tcpKeepAliveInterval": 15,
+		}
+	}
+
 	return map[string]any{
 		"tag":            "in-" + ib.ID,
 		"listen":         listen,
@@ -372,6 +392,7 @@ func buildInbound(ib model.Inbound, st model.State) map[string]any {
 		"sniffing": map[string]any{
 			"enabled":      true,
 			"destOverride": []string{"http", "tls", "quic"},
+			"routeOnly":    true,
 		},
 	}
 }
@@ -569,7 +590,9 @@ func BuildExitOutbound(tag string, ex model.ExitNode, dialerProxy string) map[st
 		return nil
 	}
 
-	if dialerProxy != "" {
+	isTCPOutbound := ex.Protocol == "ss" || ex.Protocol == "trojan" || ex.Protocol == "socks5" ||
+		(ex.Protocol == "vless" && !strings.Contains(strings.ToLower(ex.Params["alpn"]), "h3"))
+	if isTCPOutbound || dialerProxy != "" {
 		ss, ok := ob["streamSettings"].(map[string]any)
 		if !ok || ss == nil {
 			ss = map[string]any{}
@@ -580,7 +603,15 @@ func BuildExitOutbound(tag string, ex model.ExitNode, dialerProxy string) map[st
 			sockopt = map[string]any{}
 			ss["sockopt"] = sockopt
 		}
-		sockopt["dialerProxy"] = dialerProxy
+		if isTCPOutbound {
+			sockopt["tcpNoDelay"] = true
+			sockopt["tcpFastOpen"] = true
+			sockopt["tcpKeepAliveIdle"] = 60
+			sockopt["tcpKeepAliveInterval"] = 15
+		}
+		if dialerProxy != "" {
+			sockopt["dialerProxy"] = dialerProxy
+		}
 	}
 	return ob
 }

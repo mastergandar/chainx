@@ -115,6 +115,35 @@ export interface LogsResponse {
   logLevel: string;
 }
 
+export interface SysctlItem {
+  key: string;
+  label: string;
+  current: string;
+  recommended: string;
+  ok: boolean;
+}
+
+export interface NetAudit {
+  loadAvg: string;
+  memSummary: string;
+  allOk: boolean;
+  items: SysctlItem[];
+}
+
+export interface ExitBenchResult {
+  exitId: string;
+  name: string;
+  protocol: string;
+  address: string;
+  samples: number;
+  minMs: number;
+  avgMs: number;
+  maxMs: number;
+  jitterMs: number;
+  lossPct: number;
+  verdict: 'excellent' | 'good' | 'unstable' | 'down';
+}
+
 export interface XrayStatus {
   running: boolean;
   dryRun: boolean;

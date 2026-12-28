@@ -22,6 +22,7 @@ import (
 	"chainx/internal/crypto"
 	"chainx/internal/dns"
 	"chainx/internal/model"
+	"chainx/internal/netopt"
 	"chainx/internal/parser"
 	"chainx/internal/store"
 	"chainx/internal/sub"
@@ -97,6 +98,9 @@ func (s *Server) routes() error {
 	s.mux.HandleFunc("POST /api/cert/self-signed", s.auth(s.handleCertSelfSigned))
 	s.mux.HandleFunc("GET /api/logs", s.auth(s.handleGetLogs))
 	s.mux.HandleFunc("POST /api/logs/clear", s.auth(s.handleClearLogs))
+	s.mux.HandleFunc("GET /api/net/audit", s.auth(s.handleNetAudit))
+	s.mux.HandleFunc("POST /api/net/optimize", s.auth(s.handleNetOptimize))
+	s.mux.HandleFunc("POST /api/net/bench", s.auth(s.handleNetBench))
 
 	// Dual-core subscription endpoints (secret token auth)
 	s.mux.HandleFunc("GET /sub/{token}", s.handleSubAuto)
@@ -863,6 +867,51 @@ func (s *Server) handleClearLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleNetAudit(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, netopt.Audit())
+}
+
+func (s *Server) handleNetOptimize(w http.ResponseWriter, r *http.Request) {
+	audit, err := netopt.Optimize(s.xrayMgr.Status().DryRun)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, audit)
+}
+
+func (s *Server) handleNetBench(w http.ResponseWriter, r *http.Request) {
+	cur := s.store.Snapshot()
+	results := netopt.BenchmarkExits(cur.Exits, 8)
+	byID := make(map[string]int, len(results))
+	for _, res := range results {
+		if res.Verdict == "down" {
+			byID[res.ExitID] = -1
+		} else {
+			byID[res.ExitID] = res.AvgMs
+		}
+	}
+	now := time.Now()
+	updated, err := s.store.Update(func(st *model.State) error {
+		for i := range st.Exits {
+			if ms, ok := byID[st.Exits[i].ID]; ok {
+				st.Exits[i].PingMs = ms
+				t := now
+				st.Exits[i].LastCheck = &t
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"results": results,
+		"state":   s.buildAPIState(updated),
+	})
 }
 
 // ---- DNS ----

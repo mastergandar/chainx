@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { api, getToken, setToken } from './api';
-import type { APIState, CertStatus, DNSProbeResult, ExitNode, Inbound, User } from './types';
+import type { APIState, CertStatus, DNSProbeResult, ExitBenchResult, ExitNode, Inbound, NetAudit, User } from './types';
 
 type Tab = 'chains' | 'protocols' | 'dns' | 'subs' | 'logs' | 'argox';
 type SubFormat = 'xkeen-mihomo' | 'mihomo-provider' | 'mihomo' | 'xray-outbounds' | 'xray-dns' | 'uri';
@@ -107,7 +107,7 @@ export default function App() {
     { id: 'protocols', icon: '⚡', label: `Протоколы (${state.inbounds.length})` },
     { id: 'dns', icon: '🌐', label: 'DNS', count: state.dns?.servers?.length },
     { id: 'subs', icon: '👥', label: 'Пользователи & Подписки' },
-    { id: 'logs', icon: '📋', label: 'Логи' },
+    { id: 'logs', icon: '📋', label: 'Логи & Сеть' },
     { id: 'argox', icon: '🛡️', label: 'ArgoX & Настройки' },
   ];
 
@@ -1385,11 +1385,17 @@ function LogsTab({
   setState: (s: APIState) => void;
   notify: (m: string) => void;
 }) {
+  const [view, setView] = useState<'logs' | 'net'>('logs');
   const [source, setSource] = useState<'xray' | 'access' | 'panel' | 'cert'>('xray');
   const [content, setContent] = useState('Загрузка логов...');
   const [filter, setFilter] = useState('');
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [loading, setLoading] = useState(false);
+
+  const [netAudit, setNetAudit] = useState<NetAudit | null>(null);
+  const [benchResults, setBenchResults] = useState<ExitBenchResult[] | null>(null);
+  const [benching, setBenching] = useState(false);
+  const [optimizing, setOptimizing] = useState(false);
 
   const loadLogs = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true);
@@ -1403,15 +1409,24 @@ function LogsTab({
     }
   }, [source]);
 
-  useEffect(() => {
-    loadLogs(false);
-  }, [loadLogs]);
+  const loadAudit = useCallback(async () => {
+    try {
+      setNetAudit(await api.netAudit());
+    } catch (e) {
+      notify(`Ошибка аудита сети: ${(e as Error).message}`);
+    }
+  }, [notify]);
 
   useEffect(() => {
-    if (!autoRefresh) return;
+    if (view === 'logs') loadLogs(false);
+    if (view === 'net') loadAudit();
+  }, [view, loadLogs, loadAudit]);
+
+  useEffect(() => {
+    if (view !== 'logs' || !autoRefresh) return;
     const id = setInterval(() => loadLogs(true), 3000);
     return () => clearInterval(id);
-  }, [autoRefresh, loadLogs]);
+  }, [view, autoRefresh, loadLogs]);
 
   const lines = content.split('\n').filter((line) => {
     if (!filter.trim()) return true;
@@ -1427,8 +1442,165 @@ function LogsTab({
 
   const logLevel = state.settings.xrayLogLevel || 'warning';
 
+  const verdictBadge = (v: ExitBenchResult['verdict']) => {
+    switch (v) {
+      case 'excellent':
+        return <span className="px-2 py-0.5 rounded-full border badge-ok">🎯 Идеально для игр</span>;
+      case 'good':
+        return <span className="px-2 py-0.5 rounded-full border badge-primary">✅ Стабильно</span>;
+      case 'unstable':
+        return <span className="px-2 py-0.5 rounded-full border badge-warn">⚠️ Нестабильно</span>;
+      default:
+        return <span className="px-2 py-0.5 rounded-full border badge-err">❌ Недоступен</span>;
+    }
+  };
+
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap gap-2">
+        <button
+          onClick={() => setView('logs')}
+          className={`px-3.5 py-2 rounded-lg border text-xs font-semibold ${
+            view === 'logs' ? 'badge-primary' : 'bg-[var(--card)] border-[var(--border)] text-[var(--muted)] hover:text-[var(--fg)]'
+          }`}
+        >
+          📋 Живые логи
+        </button>
+        <button
+          onClick={() => setView('net')}
+          className={`px-3.5 py-2 rounded-lg border text-xs font-semibold ${
+            view === 'net' ? 'badge-primary' : 'bg-[var(--card)] border-[var(--border)] text-[var(--muted)] hover:text-[var(--fg)]'
+          }`}
+        >
+          ⚡ Оптимизация сети &amp; Jitter
+        </button>
+      </div>
+
+      {view === 'net' ? (
+        <div className="space-y-4 text-xs">
+          {/* Jitter & Loss Benchmark */}
+          <div className="rounded-xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold">Бенчмарк маршрутов (Jitter &amp; Потери Entry → Exit)</h2>
+                <p className="text-[var(--muted)]">Серия из 8 реальных замеров (TCP для Vision/gRPC, QUIC/UDP для HY2/H3/MASQUE).</p>
+              </div>
+              <button
+                disabled={benching}
+                onClick={async () => {
+                  setBenching(true);
+                  try {
+                    const res = await api.netBench();
+                    setBenchResults(res.results);
+                    setState(res.state);
+                    notify('Бенчмарк завершён');
+                  } catch (e) {
+                    notify(`Ошибка бенчмарка: ${(e as Error).message}`);
+                  } finally {
+                    setBenching(false);
+                  }
+                }}
+                className="px-4 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-fg)] font-semibold disabled:opacity-50"
+              >
+                {benching ? '⏳ Замеряю (8x)...' : '⚡ Запустить тест стабильности (8 замеров)'}
+              </button>
+            </div>
+
+            {benchResults ? (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[var(--border)] text-[var(--muted)]">
+                      <th className="py-2 pr-3 font-medium">Exit-нода</th>
+                      <th className="py-2 px-3 font-medium">Протокол</th>
+                      <th className="py-2 px-3 font-medium">Min / Avg / Max</th>
+                      <th className="py-2 px-3 font-medium">Jitter</th>
+                      <th className="py-2 px-3 font-medium">Потери</th>
+                      <th className="py-2 pl-3 font-medium">Вердикт</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border)] font-mono">
+                    {benchResults.map((r) => (
+                      <tr key={r.exitId}>
+                        <td className="py-2.5 pr-3 font-sans font-medium">{r.name}</td>
+                        <td className="py-2.5 px-3 text-[var(--muted)]">{r.protocol}</td>
+                        <td className="py-2.5 px-3">{r.verdict === 'down' ? '—' : `${r.minMs} / ${r.avgMs} / ${r.maxMs} ms`}</td>
+                        <td className={`py-2.5 px-3 ${r.jitterMs <= 5 ? 'text-[var(--ok)]' : r.jitterMs <= 15 ? 'text-[var(--warn)]' : 'text-[var(--err)]'}`}>
+                          {r.verdict === 'down' ? '—' : `${r.jitterMs} ms`}
+                        </td>
+                        <td className={`py-2.5 px-3 ${r.lossPct === 0 ? 'text-[var(--ok)]' : 'text-[var(--err)]'}`}>
+                          {r.lossPct}%
+                        </td>
+                        <td className="py-2.5 pl-3 font-sans">{verdictBadge(r.verdict)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="p-3 rounded-lg bg-[var(--bg)] border border-[var(--border)] text-[var(--muted)]">
+                Нажми «Запустить тест стабильности», чтобы измерить джиттер и потери пакетов до каждой Exit-ноды.
+              </div>
+            )}
+          </div>
+
+          {/* Linux Kernel Low-Latency Tuner */}
+          <div className="rounded-xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold">Тюнинг ядра Linux и Xray Low-Latency</h2>
+                {netAudit && (
+                  <span className={`px-2 py-0.5 rounded-full border ${netAudit.allOk ? 'badge-ok' : 'badge-warn'}`}>
+                    {netAudit.allOk ? '✅ Профиль применён' : '⚠️ Есть что ускорить'}
+                  </span>
+                )}
+                {netAudit && (
+                  <span className="font-mono text-[var(--muted)]">
+                    Load: {netAudit.loadAvg} · RAM: {netAudit.memSummary}
+                  </span>
+                )}
+              </div>
+              <button
+                disabled={optimizing}
+                onClick={async () => {
+                  setOptimizing(true);
+                  try {
+                    const updated = await api.netOptimize();
+                    setNetAudit(updated);
+                    notify('Low-Latency профиль ядра применён');
+                  } catch (e) {
+                    notify(`Ошибка тюнинга: ${(e as Error).message}`);
+                  } finally {
+                    setOptimizing(false);
+                  }
+                }}
+                className="px-4 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-fg)] font-semibold disabled:opacity-50"
+              >
+                {optimizing ? 'Применяю...' : '🚀 Применить Low-Latency профиль ядра'}
+              </button>
+            </div>
+
+            {netAudit && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {netAudit.items.map((it) => (
+                  <div key={it.key} className="rounded-lg bg-[var(--bg)] border border-[var(--border)] p-3 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-medium truncate">{it.label}</div>
+                      <div className="font-mono text-[11px] text-[var(--muted)] truncate">{it.key}</div>
+                    </div>
+                    <div className="text-right font-mono shrink-0">
+                      <span className={`px-2 py-0.5 rounded-full border ${it.ok ? 'badge-ok' : 'badge-warn'}`}>
+                        {it.current}
+                      </span>
+                      {!it.ok && <div className="text-[10px] text-[var(--muted)] mt-0.5">рек. {it.recommended}</div>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
       <div className="rounded-xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-1.5">
@@ -1529,6 +1701,7 @@ function LogsTab({
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }

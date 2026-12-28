@@ -77,9 +77,11 @@ func formatShareURI(st model.State, ib model.Inbound, name, uuid, hy2Auth string
 	if ib.Protocol == "hysteria" {
 		q := url.Values{}
 		q.Set("sni", sni)
-		q.Set("insecure", "1")
-		if st.Settings.TLSCertSHA256 != "" {
-			q.Set("pinSHA256", st.Settings.TLSCertSHA256)
+		if !hasValidCACert(st) {
+			q.Set("insecure", "1")
+			if st.Settings.TLSCertSHA256 != "" {
+				q.Set("pinSHA256", st.Settings.TLSCertSHA256)
+			}
 		}
 		if ib.PortHopping != "" {
 			q.Set("mport", strings.ReplaceAll(ib.PortHopping, ":", "-"))
@@ -116,7 +118,7 @@ func formatShareURI(st model.State, ib model.Inbound, name, uuid, hy2Auth string
 		}
 		if ib.ID == "xhttp-h3" {
 			q.Set("alpn", "h3")
-			if st.Settings.TLSCertSHA256 != "" {
+			if !hasValidCACert(st) && st.Settings.TLSCertSHA256 != "" {
 				q.Set("pinSHA256", st.Settings.TLSCertSHA256)
 			}
 		}

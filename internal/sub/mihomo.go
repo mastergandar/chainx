@@ -383,25 +383,34 @@ rule-providers:
 # --- Правила ---
 rules:
 `)
-	// Auto-bypass own VPS & Exit IPs so XKeen-Mihomo never loops or steals SSH traffic
-	seenIPs := make(map[string]bool)
-	addDirectIP := func(addr string) {
-		ip := net.ParseIP(strings.TrimSpace(addr))
-		if ip == nil {
+	// Auto-bypass own VPS domain/IP & Exit IPs so XKeen-Mihomo never loops or steals SSH traffic
+	seenHosts := make(map[string]bool)
+	addDirectHost := func(addr string) {
+		h := strings.TrimSpace(addr)
+		if h == "" || h == "localhost" {
 			return
 		}
-		if ip4 := ip.To4(); ip4 != nil {
-			s := ip4.String()
-			if !seenIPs[s] && s != "127.0.0.1" {
-				seenIPs[s] = true
-				fmt.Fprintf(&b, "  - IP-CIDR,%s/32,DIRECT,no-resolve\n", s)
+		if ip := net.ParseIP(h); ip != nil {
+			if ip4 := ip.To4(); ip4 != nil {
+				s := ip4.String()
+				if s != "127.0.0.1" && !seenHosts["ip:"+s] {
+					seenHosts["ip:"+s] = true
+					fmt.Fprintf(&b, "  - IP-CIDR,%s/32,DIRECT,no-resolve\n", s)
+				}
 			}
+			return
+		}
+		low := strings.ToLower(h)
+		if strings.Contains(low, ".") && !seenHosts["dom:"+low] {
+			seenHosts["dom:"+low] = true
+			fmt.Fprintf(&b, "  - DOMAIN,%s,DIRECT\n", low)
 		}
 	}
-	addDirectIP(st.Settings.ServerHost)
+	addDirectHost(st.Settings.ServerHost)
+	addDirectHost(st.Settings.ArgoDomain)
 	for _, ex := range st.Exits {
-		if !ex.Builtin {
-			addDirectIP(ex.Address)
+		if ex.ID == "direct" || !ex.Builtin {
+			addDirectHost(ex.Address)
 		}
 	}
 	b.WriteString(`  - RULE-SET,adlist@domain,REJECT
@@ -518,6 +527,10 @@ func writeMihomoDNS(b *strings.Builder, cfg model.DNSConfig) {
 		for _, a := range bootstrap {
 			fmt.Fprintf(b, "    - %q\n", a)
 		}
+		b.WriteString("  proxy-server-nameserver:\n")
+		for _, a := range bootstrap {
+			fmt.Fprintf(b, "    - %q\n", a)
+		}
 	}
 	if len(primary) > 0 {
 		b.WriteString("  nameserver:\n")
@@ -567,7 +580,9 @@ func writeMihomoProxy(b *strings.Builder, st model.State, ib model.Inbound, name
 		b.WriteString("    down: \"1000 Mbps\"\n")
 		fmt.Fprintf(b, "    password: %q\n", hy2Auth)
 		fmt.Fprintf(b, "    sni: %s\n", sni)
-		if st.Settings.TLSCertSHA256 != "" {
+		if hasValidCACert(st) {
+			b.WriteString("    skip-cert-verify: false\n")
+		} else if st.Settings.TLSCertSHA256 != "" {
 			b.WriteString("    skip-cert-verify: false\n")
 			fmt.Fprintf(b, "    fingerprint: %s\n", formatColonFingerprint(st.Settings.TLSCertSHA256))
 		} else {
@@ -602,7 +617,9 @@ func writeMihomoProxy(b *strings.Builder, st model.State, ib model.Inbound, name
 			b.WriteString("    alpn: [h2]\n")
 		}
 		if ib.ID == "xhttp-h3" {
-			if st.Settings.TLSCertSHA256 != "" {
+			if hasValidCACert(st) {
+				b.WriteString("    skip-cert-verify: false\n")
+			} else if st.Settings.TLSCertSHA256 != "" {
 				b.WriteString("    skip-cert-verify: false\n")
 				fmt.Fprintf(b, "    fingerprint: %s\n", formatColonFingerprint(st.Settings.TLSCertSHA256))
 			} else {
@@ -764,6 +781,14 @@ func hasChain(u model.User, chainID string) bool {
 		}
 	}
 	return false
+}
+
+func hasValidCACert(st model.State) bool {
+	if st.Settings.TLSCertPath == "" {
+		return false
+	}
+	info := crypto.InspectCert(st.Settings.TLSCertPath)
+	return info.Exists && !info.SelfSigned
 }
 
 func defaultS(v, fallback string) string {

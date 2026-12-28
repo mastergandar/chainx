@@ -100,6 +100,10 @@ func TestBuildConfig_SixInboundsAndTwoHopChain(t *testing.T) {
 			if xs["mode"] != "auto" {
 				t.Errorf("in-xhttp-h3 xhttpSettings.mode = %v, want auto", xs["mode"])
 			}
+			sn := ib["sniffing"].(map[string]any)
+			if sn["routeOnly"] != true {
+				t.Errorf("in-xhttp-h3 sniffing.routeOnly = %v, want true", sn["routeOnly"])
+			}
 		}
 	}
 	if !foundH3Inbound {
@@ -112,8 +116,16 @@ func TestBuildConfig_SixInboundsAndTwoHopChain(t *testing.T) {
 	foundH3 := false
 	foundGRPC := false
 	foundHY2 := false
+	foundDirectOpt := false
 	for _, item := range outbounds {
 		ob := item.(map[string]any)
+		if ob["tag"] == "direct" {
+			ss := ob["streamSettings"].(map[string]any)
+			so := ss["sockopt"].(map[string]any)
+			if so["tcpNoDelay"] == true && so["tcpFastOpen"] == true {
+				foundDirectOpt = true
+			}
+		}
 		if ob["tag"] == "exit-hy2ex" {
 			ss := ob["streamSettings"].(map[string]any)
 			fm := ss["finalmask"].(map[string]any)
@@ -162,6 +174,9 @@ func TestBuildConfig_SixInboundsAndTwoHopChain(t *testing.T) {
 	}
 	if !foundHY2 {
 		t.Error("expected exit-hy2ex outbound with finalmask.quicParams keepAlivePeriod=10, maxIdleTimeout=60")
+	}
+	if !foundDirectOpt {
+		t.Error("expected direct outbound with streamSettings.sockopt tcpNoDelay=true and tcpFastOpen=true")
 	}
 	// Ensure no removed legacy vnext/servers wrappers remain (Xray 26.12+)
 	for _, item := range outbounds {

@@ -70,4 +70,12 @@ func TestNewServerRoutes(t *testing.T) {
 	if logsRR.Code != http.StatusOK {
 		t.Fatalf("/api/logs = %d, want 200", logsRR.Code)
 	}
+
+	netAuditReq := httptest.NewRequest(http.MethodGet, "/api/net/audit", nil)
+	netAuditReq.Header.Set("Authorization", "Bearer "+loginResp.Token)
+	netAuditRR := httptest.NewRecorder()
+	srv.ServeHTTP(netAuditRR, netAuditReq)
+	if netAuditRR.Code != http.StatusOK {
+		t.Fatalf("/api/net/audit = %d, want 200", netAuditRR.Code)
+	}
 }

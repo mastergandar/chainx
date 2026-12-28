@@ -1,4 +1,4 @@
-import type { APIState, CertStatus, DNSConfig, DNSProbeResult, DNSServer, LogsResponse } from './types';
+import type { APIState, CertStatus, DNSConfig, DNSProbeResult, DNSServer, ExitBenchResult, LogsResponse, NetAudit } from './types';
 
 const TOKEN_KEY = 'chainx_token';
 
@@ -85,6 +85,10 @@ export const api = {
     request<LogsResponse>(`/api/logs?source=${encodeURIComponent(source)}&lines=${lines}`),
   clearLogs: () =>
     request<{ ok: boolean }>('/api/logs/clear', { method: 'POST' }),
+  netAudit: () => request<NetAudit>('/api/net/audit'),
+  netOptimize: () => request<NetAudit>('/api/net/optimize', { method: 'POST' }),
+  netBench: () =>
+    request<{ results: ExitBenchResult[]; state: APIState }>('/api/net/bench', { method: 'POST' }),
   reloadXray: () =>
     request<APIState>('/api/xray/reload', { method: 'POST' }),
   updateDNS: (body: Partial<Omit<DNSConfig, 'servers'>>) =>

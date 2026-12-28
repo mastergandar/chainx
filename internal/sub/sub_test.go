@@ -220,3 +220,25 @@ func TestWriteMihomoExit_XHTTPH3TLSFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderXKeenMihomo_DomainServerHost(t *testing.T) {
+	st, u := testState()
+	st.Settings.ServerHost = "ssk.automait.ru"
+	st.Exits = append(st.Exits, model.ExitNode{
+		ID:       "direct",
+		Name:     "VPS Direct",
+		Protocol: "direct",
+		Address:  "2.26.79.35",
+		Builtin:  true,
+	})
+	out := RenderXKeenMihomo(st, u)
+	for _, must := range []string{
+		"DOMAIN,ssk.automait.ru,DIRECT",
+		"IP-CIDR,2.26.79.35/32,DIRECT,no-resolve",
+		"proxy-server-nameserver:",
+	} {
+		if !strings.Contains(out, must) {
+			t.Errorf("XKeen-Mihomo YAML missing %q:\n%s", must, out)
+		}
+	}
+}

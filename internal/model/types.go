@@ -219,3 +219,35 @@ type APIState struct {
 	XrayStatus XrayStatus       `json:"xrayStatus"`
 	ArgoXAudit []ArgoXAuditItem `json:"argoxAudit"`
 }
+
+// SysctlItem describes one Linux kernel network parameter check.
+type SysctlItem struct {
+	Key         string `json:"key"`
+	Label       string `json:"label"`
+	Current     string `json:"current"`
+	Recommended string `json:"recommended"`
+	OK          bool   `json:"ok"`
+}
+
+// NetAudit summarizes host load, memory, and kernel low-latency tuning status.
+type NetAudit struct {
+	LoadAvg    string       `json:"loadAvg"`
+	MemSummary string       `json:"memSummary"`
+	AllOK      bool         `json:"allOk"`
+	Items      []SysctlItem `json:"items"`
+}
+
+// ExitBenchResult holds multi-sample RTT, jitter, and packet-loss metrics for one exit node.
+type ExitBenchResult struct {
+	ExitID   string `json:"exitId"`
+	Name     string `json:"name"`
+	Protocol string `json:"protocol"`
+	Address  string `json:"address"`
+	Samples  int    `json:"samples"`
+	MinMs    int    `json:"minMs"`
+	AvgMs    int    `json:"avgMs"`
+	MaxMs    int    `json:"maxMs"`
+	JitterMs int    `json:"jitterMs"`
+	LossPct  int    `json:"lossPct"`
+	Verdict  string `json:"verdict"` // excellent | good | unstable | down
+}
