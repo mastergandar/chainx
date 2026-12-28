@@ -89,6 +89,7 @@ uninstall_chainx() {
       iptables $rule >/dev/null 2>&1 || true
     done
   fi
+  rm -f /etc/sysctl.d/99-chainx-quic.conf
   rm -rf "$INSTALL_DIR"
   log "ChainX removed cleanly."
   exit 0
@@ -202,6 +203,27 @@ install_cloudflared() {
       wget -qO "$CF_BIN" "$url"
     fi
     chmod +x "$CF_BIN"
+  fi
+}
+
+setup_quic_buffers() {
+  if command -v sysctl >/dev/null 2>&1; then
+    cur_rmem="$(sysctl -n net.core.rmem_max 2>/dev/null || echo 0)"
+    if [ "${cur_rmem:-0}" -lt 16777216 ] 2>/dev/null; then
+      mkdir -p /etc/sysctl.d
+      cat > /etc/sysctl.d/99-chainx-quic.conf <<EOF
+# ChainX QUIC / Hysteria2 / HTTP3 UDP socket buffer tuning
+net.core.rmem_max = 16777216
+net.core.wmem_max = 16777216
+net.core.rmem_default = 1048576
+net.core.wmem_default = 1048576
+EOF
+      if sysctl -p /etc/sysctl.d/99-chainx-quic.conf >/dev/null 2>&1; then
+        log "Raised kernel UDP buffers (rmem_max/wmem_max = 16 MB) for QUIC/HY2/H3 stability"
+      else
+        warn "Could not raise UDP sysctl buffers (container restriction?)"
+      fi
+    fi
   fi
 }
 
@@ -364,6 +386,7 @@ update_chainx() {
     fi
   fi
   chmod +x "$tmp_bin"
+  setup_quic_buffers
   setup_hy2_hopping
   setup_firewall_ports
   if [ "$INIT_SYS" = "systemd" ]; then
@@ -436,6 +459,7 @@ mkdir -p "$BIN_DIR" "$DATA_DIR"
 install_xray
 install_chainx_bin
 install_cloudflared
+setup_quic_buffers
 setup_hy2_hopping
 setup_firewall_ports
 

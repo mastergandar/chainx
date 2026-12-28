@@ -45,6 +45,11 @@ func New(st *store.Store, xr *xray.Manager) (*Server, error) {
 	if err := s.routes(); err != nil {
 		return nil, err
 	}
+	if !xr.Status().DryRun {
+		go func() {
+			_, _ = s.probeAllExits()
+		}()
+	}
 	return s, nil
 }
 
@@ -350,7 +355,7 @@ func (s *Server) handleDeleteExit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.buildAPIState(st))
 }
 
-func (s *Server) handlePingExits(w http.ResponseWriter, r *http.Request) {
+func (s *Server) probeAllExits() (model.State, error) {
 	cur := s.store.Snapshot()
 	results := make(map[string]int, len(cur.Exits))
 	var wg sync.WaitGroup
@@ -369,7 +374,7 @@ func (s *Server) handlePingExits(w http.ResponseWriter, r *http.Request) {
 	wg.Wait()
 
 	now := time.Now()
-	st, err := s.store.Update(func(st *model.State) error {
+	return s.store.Update(func(st *model.State) error {
 		for i := range st.Exits {
 			if ms, ok := results[st.Exits[i].ID]; ok {
 				st.Exits[i].PingMs = ms
@@ -379,6 +384,10 @@ func (s *Server) handlePingExits(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	})
+}
+
+func (s *Server) handlePingExits(w http.ResponseWriter, r *http.Request) {
+	st, err := s.probeAllExits()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

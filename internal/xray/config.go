@@ -331,7 +331,7 @@ func buildInbound(ib model.Inbound, st model.State) map[string]any {
 	case "grpc":
 		stream["grpcSettings"] = map[string]any{
 			"serviceName": ib.ServiceName,
-			"multiMode":   true,
+			"multiMode":   false,
 		}
 	case "xhttp":
 		stream["xhttpSettings"] = map[string]any{
@@ -422,9 +422,9 @@ func BuildExitOutbound(tag string, ex model.ExitNode, dialerProxy string) map[st
 		} else if ex.Params["network"] == "grpc" {
 			stream["grpcSettings"] = map[string]any{
 				"serviceName":           ex.Params["serviceName"],
-				"multiMode":             true,
-				"idle_timeout":          60,
-				"health_check_timeout":  15,
+				"multiMode":             false,
+				"idle_timeout":          300,
+				"health_check_timeout":  20,
 				"permit_without_stream": true,
 			}
 		} else if ex.Params["network"] == "xhttp" {
@@ -472,8 +472,16 @@ func BuildExitOutbound(tag string, ex model.ExitNode, dialerProxy string) map[st
 				"security":    "tls",
 				"tlsSettings": tlsCfg,
 				"hysteriaSettings": map[string]any{
-					"version": 2,
-					"auth":    ex.Params["auth"],
+					"version":         2,
+					"auth":            ex.Params["auth"],
+					"keepAlivePeriod": 10,
+				},
+				"finalmask": map[string]any{
+					"quicParams": map[string]any{
+						"congestion":      "bbr",
+						"keepAlivePeriod": 10,
+						"maxIdleTimeout":  60,
+					},
 				},
 			},
 		}
