@@ -1,12 +1,16 @@
 package xray
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -121,7 +125,17 @@ func (m *Manager) Status() model.XrayStatus {
 	}
 }
 
-// ProbeExit performs a fast TCP dial latency measurement for an exit node.
+var pingTimeRe = regexp.MustCompile(`time=([0-9]+(?:\.[0-9]+)?)\s*ms`)
+
+func isUDPExit(ex model.ExitNode) bool {
+	if ex.Protocol == "hy2" || ex.Protocol == "masque" || ex.Protocol == "wireguard" {
+		return true
+	}
+	return ex.Protocol == "vless" && strings.Contains(strings.ToLower(ex.Params["alpn"]), "h3")
+}
+
+// ProbeExit measures latency for TCP exits via TCP dial and for UDP/QUIC exits (HY2, xHTTP H3,
+// MASQUE, WireGuard) via an RFC 9000 QUIC Version Negotiation probe with ICMP ping fallback.
 func ProbeExit(ex model.ExitNode, timeout time.Duration) int {
 	if ex.Protocol == "direct" {
 		return 1
@@ -132,13 +146,91 @@ func ProbeExit(ex model.ExitNode, timeout time.Duration) int {
 	if timeout <= 0 {
 		timeout = 1800 * time.Millisecond
 	}
+	if isUDPExit(ex) {
+		if ms := probeQUIC(ex.Address, ex.Port, timeout); ms > 0 {
+			return ms
+		}
+		if ms := probeICMP(ex.Address, timeout); ms > 0 {
+			return ms
+		}
+		return -1
+	}
 	start := time.Now()
-	conn, err := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", ex.Address, ex.Port), timeout)
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(ex.Address, strconv.Itoa(ex.Port)), timeout)
 	if err != nil {
 		return -1
 	}
 	_ = conn.Close()
 	ms := int(time.Since(start).Milliseconds())
+	if ms < 1 {
+		ms = 1
+	}
+	return ms
+}
+
+// probeQUIC sends a 1200-byte RFC 9000 Long Header Initial packet with a reserved version
+// (0x0a0a0a0a) to trigger a lightweight QUIC Version Negotiation reply from any QUIC/H3/HY2 server.
+func probeQUIC(addr string, port int, timeout time.Duration) int {
+	target := net.JoinHostPort(addr, strconv.Itoa(port))
+	conn, err := net.DialTimeout("udp", target, timeout)
+	if err != nil {
+		return -1
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(timeout))
+
+	pkt := make([]byte, 1200)
+	pkt[0] = 0xc0 // Long Header, Fixed Bit set
+	pkt[1], pkt[2], pkt[3], pkt[4] = 0x0a, 0x0a, 0x0a, 0x0a
+	pkt[5] = 8 // DCID length
+	_, _ = rand.Read(pkt[6:14])
+	pkt[14] = 8 // SCID length
+	_, _ = rand.Read(pkt[15:23])
+
+	start := time.Now()
+	if _, err := conn.Write(pkt); err != nil {
+		return -1
+	}
+	buf := make([]byte, 1500)
+	n, err := conn.Read(buf)
+	if err != nil || n <= 0 {
+		return -1
+	}
+	ms := int(time.Since(start).Milliseconds())
+	if ms < 1 {
+		ms = 1
+	}
+	return ms
+}
+
+func probeICMP(host string, timeout time.Duration) int {
+	if _, err := exec.LookPath("ping"); err != nil {
+		return -1
+	}
+	waitSec := int(math.Ceil(timeout.Seconds()))
+	if waitSec < 1 {
+		waitSec = 1
+	}
+	if waitSec > 2 {
+		waitSec = 2
+	}
+	out, err := exec.Command("ping", "-c", "1", "-W", strconv.Itoa(waitSec), host).CombinedOutput()
+	if err != nil {
+		return -1
+	}
+	return parsePingMs(string(out))
+}
+
+func parsePingMs(output string) int {
+	m := pingTimeRe.FindStringSubmatch(output)
+	if len(m) < 2 {
+		return -1
+	}
+	v, err := strconv.ParseFloat(m[1], 64)
+	if err != nil || v < 0 {
+		return -1
+	}
+	ms := int(math.Round(v))
 	if ms < 1 {
 		ms = 1
 	}

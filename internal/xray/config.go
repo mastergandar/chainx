@@ -421,8 +421,11 @@ func BuildExitOutbound(tag string, ex model.ExitNode, dialerProxy string) map[st
 			stream["wsSettings"] = ws
 		} else if ex.Params["network"] == "grpc" {
 			stream["grpcSettings"] = map[string]any{
-				"serviceName": ex.Params["serviceName"],
-				"multiMode":   true,
+				"serviceName":           ex.Params["serviceName"],
+				"multiMode":             true,
+				"idle_timeout":          60,
+				"health_check_timeout":  15,
+				"permit_without_stream": true,
 			}
 		} else if ex.Params["network"] == "xhttp" {
 			mode := defaultVal(ex.Params["mode"], "auto")

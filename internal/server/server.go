@@ -308,6 +308,11 @@ func (s *Server) handleImportExit(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.Name) != "" {
 		ex.Name = strings.TrimSpace(req.Name)
 	}
+	if !s.xrayMgr.Status().DryRun {
+		ex.PingMs = xray.ProbeExit(ex, 1500*time.Millisecond)
+		now := time.Now()
+		ex.LastCheck = &now
+	}
 	st, err := s.store.Update(func(st *model.State) error {
 		st.Exits = append(st.Exits, ex)
 		return nil

@@ -32,6 +32,7 @@ func TestBuildConfig_SixInboundsAndTwoHopChain(t *testing.T) {
 			{ID: "de", Name: "DE", Protocol: "ss", Address: "10.0.0.1", Port: 41022, Params: map[string]string{"method": "aes-256-gcm", "password": "pw"}},
 			{ID: "nl", Name: "NL", Protocol: "vless", Address: "10.0.0.2", Port: 443, Params: map[string]string{"uuid": "u1", "network": "tcp", "security": "reality", "pbk": "p", "sni": "example.com"}},
 			{ID: "h3ex", Name: "H3Exit", Protocol: "vless", Address: "10.0.0.3", Port: 40006, Params: map[string]string{"uuid": "u2", "network": "xhttp", "security": "tls", "sni": "addons.mozilla.org", "alpn": "h3", "pinSHA256": "1F:C0:0B:46:AC:8C:7D:BF:34:A6:13:A3:0D:CF:D4:14:21:3A:DE:58:B6:1F:B9:E7:B0:9B:FF:19:14:A2:C4:63", "path": "/cx-xh3"}},
+			{ID: "grpcex", Name: "GRPCExit", Protocol: "vless", Address: "10.0.0.4", Port: 40003, Params: map[string]string{"uuid": "u3", "network": "grpc", "security": "reality", "pbk": "p", "sni": "addons.mozilla.org", "serviceName": "cx-grpc"}},
 		},
 		Chains: []model.Chain{
 			{ID: "c1", Name: "1hop", Mode: "server", InboundID: "hy2", ExitIDs: []string{"de"}, Enabled: true},
@@ -108,8 +109,16 @@ func TestBuildConfig_SixInboundsAndTwoHopChain(t *testing.T) {
 	outbounds := cfg["outbounds"].([]any)
 	foundDialer := false
 	foundH3 := false
+	foundGRPC := false
 	for _, item := range outbounds {
 		ob := item.(map[string]any)
+		if ob["tag"] == "exit-grpcex" {
+			ss := ob["streamSettings"].(map[string]any)
+			gs := ss["grpcSettings"].(map[string]any)
+			if gs["health_check_timeout"] == 15 && gs["permit_without_stream"] == true && gs["idle_timeout"] == 60 {
+				foundGRPC = true
+			}
+		}
 		if ob["tag"] == "chain-c2-hop2" {
 			ss := ob["streamSettings"].(map[string]any)
 			sockopt := ss["sockopt"].(map[string]any)
@@ -136,6 +145,9 @@ func TestBuildConfig_SixInboundsAndTwoHopChain(t *testing.T) {
 	}
 	if !foundH3 {
 		t.Error("expected exit-h3ex outbound with tlsSettings.allowInsecure=true")
+	}
+	if !foundGRPC {
+		t.Error("expected exit-grpcex outbound with grpcSettings idle_timeout=60, health_check_timeout=15, permit_without_stream=true")
 	}
 	// Ensure no removed legacy vnext/servers wrappers remain (Xray 26.12+)
 	for _, item := range outbounds {
