@@ -166,3 +166,57 @@ func TestRenderURIBase64(t *testing.T) {
 		t.Errorf("unexpected URI list: %s", text)
 	}
 }
+
+func TestWriteMihomoExit_XHTTPH3TLSFallback(t *testing.T) {
+	var b strings.Builder
+	writeMihomoExit(&b, model.ExitNode{
+		ID:       "ex-rawip",
+		Name:     "VLESS xHTTP H3 Raw",
+		Protocol: "vless",
+		Address:  "13.143.128.207",
+		Port:     40006,
+		Params: map[string]string{
+			"uuid":     "11111111-1111-4111-8111-111111111111",
+			"network":  "xhttp",
+			"security": "tls",
+			"sni":      "addons.mozilla.org",
+			"alpn":     "h3",
+			"path":     "/cx-xh3",
+		},
+	}, "Direct · H3 Raw", "")
+	rawOut := b.String()
+	for _, must := range []string{"skip-cert-verify: true", "alpn: [h3]", "mode: stream-up"} {
+		if !strings.Contains(rawOut, must) {
+			t.Errorf("raw IP xhttp-h3 exit missing %q:\n%s", must, rawOut)
+		}
+	}
+
+	b.Reset()
+	writeMihomoExit(&b, model.ExitNode{
+		ID:       "ex-pinned",
+		Name:     "VLESS xHTTP H3 Pinned",
+		Protocol: "vless",
+		Address:  "13.143.128.207",
+		Port:     40006,
+		Params: map[string]string{
+			"uuid":      "11111111-1111-4111-8111-111111111111",
+			"network":   "xhttp",
+			"security":  "tls",
+			"sni":       "addons.mozilla.org",
+			"alpn":      "h3",
+			"path":      "/cx-xh3",
+			"pinSHA256": "1fc00b46ac8c7dbf34a613a30dcfd414213ade58b61fb9e7b09bff1914a2c463",
+		},
+	}, "Direct · H3 Pinned", "")
+	pinnedOut := b.String()
+	for _, must := range []string{
+		"skip-cert-verify: false",
+		"fingerprint: 1F:C0:0B:46:AC:8C:7D:BF:34:A6:13:A3:0D:CF:D4:14:21:3A:DE:58:B6:1F:B9:E7:B0:9B:FF:19:14:A2:C4:63",
+		"alpn: [h3]",
+		"mode: stream-up",
+	} {
+		if !strings.Contains(pinnedOut, must) {
+			t.Errorf("pinned xhttp-h3 exit missing %q:\n%s", must, pinnedOut)
+		}
+	}
+}

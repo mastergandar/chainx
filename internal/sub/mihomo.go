@@ -699,7 +699,7 @@ func writeMihomoExit(b *strings.Builder, ex model.ExitNode, name, dialerProxy st
 			if pin := ex.Params["pinSHA256"]; pin != "" {
 				b.WriteString("    skip-cert-verify: false\n")
 				fmt.Fprintf(b, "    fingerprint: %s\n", formatColonFingerprint(pin))
-			} else if ex.Params["insecure"] == "1" || ex.Params["insecure"] == "true" {
+			} else if ex.Params["insecure"] == "1" || ex.Params["insecure"] == "true" || net.ParseIP(ex.Address) != nil {
 				b.WriteString("    skip-cert-verify: true\n")
 			}
 			if alpn := strings.TrimSpace(ex.Params["alpn"]); alpn != "" {

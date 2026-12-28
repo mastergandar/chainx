@@ -334,13 +334,9 @@ func buildInbound(ib model.Inbound, st model.State) map[string]any {
 			"multiMode":   true,
 		}
 	case "xhttp":
-		mode := "auto"
-		if ib.ID == "xhttp-h3" {
-			mode = "stream-up"
-		}
 		stream["xhttpSettings"] = map[string]any{
 			"path": ib.Path,
-			"mode": mode,
+			"mode": "auto",
 		}
 	}
 

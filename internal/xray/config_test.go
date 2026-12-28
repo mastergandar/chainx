@@ -88,6 +88,21 @@ func TestBuildConfig_SixInboundsAndTwoHopChain(t *testing.T) {
 	if len(inbounds) != 7 {
 		t.Errorf("len(inbounds) = %d, want 7", len(inbounds))
 	}
+	foundH3Inbound := false
+	for _, item := range inbounds {
+		ib := item.(map[string]any)
+		if ib["tag"] == "in-xhttp-h3" {
+			foundH3Inbound = true
+			ss := ib["streamSettings"].(map[string]any)
+			xs := ss["xhttpSettings"].(map[string]any)
+			if xs["mode"] != "auto" {
+				t.Errorf("in-xhttp-h3 xhttpSettings.mode = %v, want auto", xs["mode"])
+			}
+		}
+	}
+	if !foundH3Inbound {
+		t.Error("expected inbound in-xhttp-h3")
+	}
 
 	// Verify 2-hop derived outbound has dialerProxy and xhttp-h3 exit keeps allowInsecure+alpn
 	outbounds := cfg["outbounds"].([]any)

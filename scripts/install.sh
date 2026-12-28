@@ -208,10 +208,30 @@ install_cloudflared() {
 setup_hy2_hopping() {
   [ -n "$HOP_RANGE" ] || return 0
   hy2_port=$((BASE_PORT + 1))
-  if command -v iptables >/dev/null 2>&1; then
-    if ! iptables -t nat -C PREROUTING -p udp --dport "$HOP_RANGE" -m comment --comment "ChainX" -j DNAT --to-destination ":${hy2_port}" >/dev/null 2>&1; then
-      iptables -t nat -A PREROUTING -p udp --dport "$HOP_RANGE" -m comment --comment "ChainX" -j DNAT --to-destination ":${hy2_port}" || warn "Could not add iptables NAT rule for HY2 hopping"
+  if ! command -v iptables >/dev/null 2>&1; then
+    log "Installing iptables for HY2 UDP port hopping..."
+    if command -v apt-get >/dev/null 2>&1; then
+      apt-get update -qq && apt-get install -y -qq iptables >/dev/null || warn "Failed to install iptables via apt-get"
+    elif command -v apk >/dev/null 2>&1; then
+      apk add --no-cache iptables >/dev/null || warn "Failed to install iptables via apk"
     fi
+  fi
+  if ! command -v iptables >/dev/null 2>&1; then
+    warn "iptables not found; HY2 UDP port hopping (${HOP_RANGE} -> :${hy2_port}) is NOT active"
+    return 0
+  fi
+  # Remove any legacy DNAT rule tagged with ChainX for this hopping range to avoid duplicates on upgrade
+  while iptables -t nat -C PREROUTING -p udp --dport "$HOP_RANGE" -m comment --comment "ChainX" -j DNAT --to-destination ":${hy2_port}" >/dev/null 2>&1; do
+    iptables -t nat -D PREROUTING -p udp --dport "$HOP_RANGE" -m comment --comment "ChainX" -j DNAT --to-destination ":${hy2_port}" >/dev/null 2>&1 || break
+  done
+  if ! iptables -t nat -C PREROUTING -p udp --dport "$HOP_RANGE" -m comment --comment "ChainX" -j REDIRECT --to-ports "${hy2_port}" >/dev/null 2>&1; then
+    if iptables -t nat -A PREROUTING -p udp --dport "$HOP_RANGE" -m comment --comment "ChainX" -j REDIRECT --to-ports "${hy2_port}"; then
+      log "Enabled HY2 UDP port hopping ${HOP_RANGE} -> :${hy2_port}"
+    else
+      warn "Could not add iptables NAT REDIRECT rule for HY2 hopping (${HOP_RANGE} -> :${hy2_port})"
+    fi
+  else
+    log "Enabled HY2 UDP port hopping ${HOP_RANGE} -> :${hy2_port} (already active)"
   fi
 }
 
