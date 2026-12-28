@@ -1917,6 +1917,7 @@ function ArgoXTab({
   const [argoDomain, setArgoDomain] = useState(state.settings.argoDomain);
   const [preferredCdn, setPreferredCdn] = useState(state.settings.preferredCdn);
   const [sni, setSni] = useState(state.settings.sni);
+  const [fingerprint, setFingerprint] = useState(state.settings.fingerprint || 'chrome');
   const [includeLocal, setIncludeLocal] = useState(Boolean(state.settings.includeLocalInbounds));
 
   useEffect(() => {
@@ -1924,6 +1925,7 @@ function ArgoXTab({
     setArgoDomain(state.settings.argoDomain);
     setPreferredCdn(state.settings.preferredCdn);
     setSni(state.settings.sni);
+    setFingerprint(state.settings.fingerprint || 'chrome');
     setIncludeLocal(Boolean(state.settings.includeLocalInbounds));
   }, [state.settings]);
 
@@ -1933,7 +1935,7 @@ function ArgoXTab({
 
       <div className="rounded-xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-4">
         <h2 className="text-sm font-semibold">Настройки сервера и Argo</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
           <label className="space-y-1">
             <span className="text-[var(--muted)] block">Публичный IP / домен VPS</span>
             <input value={serverHost} onChange={(e) => setServerHost(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg)] border border-[var(--border)] font-mono" />
@@ -1949,6 +1951,25 @@ function ArgoXTab({
           <label className="space-y-1">
             <span className="text-[var(--muted)] block">SNI по умолчанию</span>
             <input value={sni} onChange={(e) => setSni(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg)] border border-[var(--border)] font-mono" />
+          </label>
+          <label className="space-y-1">
+            <span className="text-[var(--muted)] block">uTLS Fingerprint</span>
+            <select
+              value={fingerprint}
+              onChange={(e) => setFingerprint(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg)] border border-[var(--border)] font-mono"
+            >
+              <option value="chrome">chrome</option>
+              <option value="firefox">firefox</option>
+              <option value="safari">safari</option>
+              <option value="ios">ios</option>
+              <option value="android">android</option>
+              <option value="edge">edge</option>
+              <option value="360">360</option>
+              <option value="qq">qq</option>
+              <option value="random">random</option>
+              <option value="randomized">randomized</option>
+            </select>
           </label>
         </div>
         <label className="flex items-start gap-2.5 text-xs p-2.5 rounded-lg bg-[var(--bg)] border border-[var(--border)] cursor-pointer">
@@ -1968,7 +1989,7 @@ function ArgoXTab({
         <div className="flex justify-end">
           <button
             onClick={async () => {
-              const s = await api.updateSettings({ serverHost, argoDomain, preferredCdn, sni, includeLocalInbounds: includeLocal });
+              const s = await api.updateSettings({ serverHost, argoDomain, preferredCdn, sni, fingerprint, includeLocalInbounds: includeLocal });
               setState(s);
               notify('Настройки сохранены');
             }}

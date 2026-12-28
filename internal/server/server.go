@@ -711,7 +711,21 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			st.Settings.SNI = strings.TrimSpace(*req.SNI)
 		}
 		if req.Fingerprint != nil && strings.TrimSpace(*req.Fingerprint) != "" {
-			st.Settings.Fingerprint = strings.TrimSpace(*req.Fingerprint)
+			fp := strings.ToLower(strings.TrimSpace(*req.Fingerprint))
+			switch fp {
+			case "chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized":
+			default:
+				return fmt.Errorf("invalid fingerprint %q", fp)
+			}
+			st.Settings.Fingerprint = fp
+			for i := range st.Exits {
+				if !st.Exits[i].Builtin && (st.Exits[i].Protocol == "vless" || st.Exits[i].Protocol == "trojan") {
+					if st.Exits[i].Params == nil {
+						st.Exits[i].Params = map[string]string{}
+					}
+					st.Exits[i].Params["fp"] = fp
+				}
+			}
 		}
 		if req.IncludeLocalInbounds != nil {
 			st.Settings.IncludeLocalInbounds = *req.IncludeLocalInbounds
